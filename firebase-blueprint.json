@@ -1,0 +1,100 @@
+{
+  "entities": {
+    "GroupCircle": {
+      "title": "GroupCircle",
+      "description": "A live synced Group Khatm circle supporting both Shared 30-Juz Split circles and Family 30-Juz Challenge competitions.",
+      "type": "object",
+      "properties": {
+        "circleName": {
+          "type": "string",
+          "description": "Display name of the Family or Masjid circle (1-60 chars)."
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Shareable invite code matching the Firestore document ID."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the circle creator."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (1-40) of authenticated participant UIDs."
+        },
+        "claims": {
+          "type": "object",
+          "description": "Used by SHARED_JUZ circles: map keyed by Juz ('1'..'30') containing readerName, completed, and claimedByUid."
+        },
+        "circleType": {
+          "type": "string",
+          "description": "Either SHARED_JUZ or CHALLENGE_30_JUZ."
+        },
+        "challengeStatus": {
+          "type": "string",
+          "description": "LOBBY, ACTIVE, or ENDED for CHALLENGE_30_JUZ circles."
+        },
+        "challengeDurationDays": {
+          "type": "integer",
+          "description": "Duration in days (1-90) configured by the organizer."
+        },
+        "challengeMushafPages": {
+          "type": "integer",
+          "description": "Total Mushaf pages for one full 30-Juz Khatm (e.g., 604 or 540)."
+        },
+        "antiCheatMode": {
+          "type": "string",
+          "description": "MUSHAF_SPOT_CHECK or IN_APP_VERIFIED."
+        },
+        "allowLateJoin": {
+          "type": "boolean",
+          "description": "Whether new members can join after the owner starts the challenge."
+        },
+        "fairPaceMode": {
+          "type": "string",
+          "description": "COMPETE_ON_RANK or HONOR_BADGE for Sisters-only excused pause evaluation."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when owner starts the challenge."
+        },
+        "endsAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Deadline timestamp (or server timestamp if ended early)."
+        },
+        "participants": {
+          "type": "object",
+          "description": "Map keyed by participant UID containing displayName, genderRole (BROTHER/SISTER), agreedToRules, currentPage, autoSyncFromPlan, paused, pausedAt, accumulatedPausedMillis, finishedAllAt, lastDeltaPages, lastUpdateMethod, lastUpdatedAt."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "circleName",
+        "inviteCode",
+        "ownerId",
+        "memberUids",
+        "claims",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/group_circles/{circleId}": {
+      "schema": {
+        "$ref": "#/entities/GroupCircle"
+      },
+      "description": "Shared real-time 30-Juz Group Khatm circles and Family 30-Juz Challenge competitions."
+    }
+  }
+}

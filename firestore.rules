@@ -1,0 +1,313 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidClaimsMap(claims) {
+      return claims is map &&
+             claims.size() <= 30 &&
+             claims.keys().hasOnly([
+               '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
+               '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
+               '21', '22', '23', '24', '25', '26', '27', '28', '29', '30'
+             ]);
+    }
+
+    function isSharedCircle(data) {
+      return !('circleType' in data) || data.circleType == 'SHARED_JUZ';
+    }
+
+    function isChallengeCircle(data) {
+      return 'circleType' in data && data.circleType == 'CHALLENGE_30_JUZ';
+    }
+
+    function isValidCommonCircle(data) {
+      return data.circleName is string &&
+             data.circleName.size() >= 1 &&
+             data.circleName.size() <= 60 &&
+             data.inviteCode is string &&
+             isValidId(data.inviteCode) &&
+             data.ownerId is string &&
+             data.ownerId.size() >= 1 &&
+             data.ownerId.size() <= 128 &&
+             data.memberUids is list &&
+             data.memberUids.size() >= 1 &&
+             data.memberUids.size() <= 40 &&
+             data.claims is map &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidParticipant(p, expectedUid, maxPages) {
+      return p is map &&
+             p.keys().hasOnly([
+               'uid', 'displayName', 'genderRole', 'agreedToRules', 'agreedAt',
+               'currentPage', 'autoSyncFromPlan', 'paused', 'pausedAt',
+               'accumulatedPausedMillis', 'finishedAllAt', 'lastDeltaPages',
+               'lastUpdateMethod', 'lastUpdatedAt'
+             ]) &&
+             p.uid == expectedUid &&
+             p.displayName is string &&
+             p.displayName.size() >= 1 &&
+             p.displayName.size() <= 28 &&
+             p.genderRole in ['BROTHER', 'SISTER'] &&
+             p.agreedToRules == true &&
+             (!('agreedAt' in p) || (p.agreedAt is timestamp && p.agreedAt <= request.time)) &&
+             p.currentPage is int &&
+             p.currentPage >= 0 &&
+             p.currentPage <= maxPages &&
+             p.autoSyncFromPlan is bool &&
+             p.paused is bool &&
+             // Sisters-only Excused Pause enforced at database rule layer
+             (!p.paused || p.genderRole == 'SISTER') &&
+             (!('pausedAt' in p) || (p.pausedAt is timestamp && p.pausedAt <= request.time)) &&
+             p.accumulatedPausedMillis is int &&
+             p.accumulatedPausedMillis >= 0 &&
+             (!('finishedAllAt' in p) || (p.finishedAllAt is timestamp && p.finishedAllAt <= request.time)) &&
+             p.lastDeltaPages is int &&
+             p.lastDeltaPages >= -maxPages &&
+             p.lastDeltaPages <= maxPages &&
+             p.lastUpdateMethod in ['MUSHAF_SPOT_CHECK', 'IN_APP_VERIFIED', 'AUTO_SYNC', 'MANUAL'] &&
+             (!('lastUpdatedAt' in p) || (p.lastUpdatedAt is timestamp && p.lastUpdatedAt <= request.time));
+    }
+
+    function isValidChallengeMetadata(data) {
+      return isChallengeCircle(data) &&
+             data.keys().hasOnly([
+               'circleName', 'inviteCode', 'ownerId', 'memberUids', 'claims',
+               'circleType', 'challengeStatus', 'challengeDurationDays',
+               'challengeMushafPages', 'antiCheatMode', 'allowLateJoin',
+               'fairPaceMode', 'startedAt', 'endsAt', 'participants',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.challengeStatus in ['LOBBY', 'ACTIVE', 'ENDED'] &&
+             data.challengeDurationDays is int &&
+             data.challengeDurationDays >= 1 &&
+             data.challengeDurationDays <= 90 &&
+             data.challengeMushafPages is int &&
+             data.challengeMushafPages >= 100 &&
+             data.challengeMushafPages <= 1000 &&
+             data.antiCheatMode in ['MUSHAF_SPOT_CHECK', 'IN_APP_VERIFIED'] &&
+             data.allowLateJoin is bool &&
+             data.fairPaceMode in ['COMPETE_ON_RANK', 'HONOR_BADGE'] &&
+             (!('startedAt' in data) || (data.startedAt is timestamp && data.startedAt <= request.time)) &&
+             (!('endsAt' in data) || data.endsAt is timestamp) &&
+             data.participants is map &&
+             data.participants.size() <= 40;
+    }
+
+    match /group_circles/{circleId} {
+      // Single-document lookup by exact invite code allows joiners to preview & agree to rules before joining;
+      // list queries remain strictly scoped to circles where the user is a member.
+      allow get: if isSignedIn() && isValidId(circleId);
+
+      allow list: if isSignedIn() &&
+                     request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(circleId) &&
+                       isValidCommonCircle(incoming()) &&
+                       isValidClaimsMap(incoming().claims) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().inviteCode == circleId &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       (
+                         (
+                           isSharedCircle(incoming()) &&
+                           incoming().keys().hasAll(['circleName', 'inviteCode', 'ownerId', 'memberUids', 'claims', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['circleName', 'inviteCode', 'ownerId', 'memberUids', 'claims', 'createdAt', 'updatedAt'])
+                         ) ||
+                         (
+                           isValidChallengeMetadata(incoming()) &&
+                           incoming().challengeStatus == 'LOBBY' &&
+                           !('startedAt' in incoming()) &&
+                           !('endsAt' in incoming()) &&
+                           incoming().participants.keys().hasOnly([request.auth.uid]) &&
+                           request.auth.uid in incoming().participants &&
+                           isValidParticipant(
+                             incoming().participants[request.auth.uid],
+                             request.auth.uid,
+                             incoming().challengeMushafPages
+                           ) &&
+                           incoming().participants[request.auth.uid].currentPage == 0 &&
+                           incoming().participants[request.auth.uid].paused == false
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(circleId) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidCommonCircle(incoming()) &&
+                       (
+                         // === SHARED 30-JUZ SPLIT CIRCLE ACTIONS ===
+                         (
+                           isSharedCircle(existing()) &&
+                           isSharedCircle(incoming()) &&
+                           (
+                             (
+                               !(request.auth.uid in existing().memberUids) &&
+                               incoming().claims == existing().claims &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                               incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                               incoming().memberUids.hasAll(existing().memberUids) &&
+                               request.auth.uid in incoming().memberUids
+                             ) ||
+                             (
+                               request.auth.uid in existing().memberUids &&
+                               request.auth.uid != existing().ownerId &&
+                               incoming().claims == existing().claims &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                               incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                               existing().memberUids.hasAll(incoming().memberUids) &&
+                               !(request.auth.uid in incoming().memberUids)
+                             ) ||
+                             (
+                               request.auth.uid in existing().memberUids &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['claims', 'updatedAt']) &&
+                               isValidClaimsMap(incoming().claims)
+                             ) ||
+                             (
+                               request.auth.uid == existing().ownerId &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['circleName', 'claims', 'updatedAt']) &&
+                               isValidClaimsMap(incoming().claims)
+                             )
+                           )
+                         ) ||
+                         // === FAMILY 30-JUZ CHALLENGE ACTIONS ===
+                         (
+                           isChallengeCircle(existing()) &&
+                           isChallengeCircle(incoming()) &&
+                           incoming().challengeMushafPages == existing().challengeMushafPages &&
+                           incoming().antiCheatMode == existing().antiCheatMode &&
+                           incoming().fairPaceMode == existing().fairPaceMode &&
+                           incoming().challengeStatus in ['LOBBY', 'ACTIVE', 'ENDED'] &&
+                           incoming().challengeDurationDays is int &&
+                           incoming().challengeDurationDays >= 1 &&
+                           incoming().challengeDurationDays <= 90 &&
+                           incoming().allowLateJoin is bool &&
+                           incoming().participants is map &&
+                           incoming().participants.size() <= 40 &&
+                           incoming().claims == existing().claims &&
+                           (
+                             // Action 1: Join Challenge after agreeing to rules (Lobby, or Active if allowLateJoin & before endsAt)
+                             (
+                               !(request.auth.uid in existing().memberUids) &&
+                               (
+                                 existing().challengeStatus == 'LOBBY' ||
+                                 (
+                                   existing().challengeStatus == 'ACTIVE' &&
+                                   existing().allowLateJoin == true &&
+                                   existing().endsAt is timestamp &&
+                                   request.time < existing().endsAt
+                                 )
+                               ) &&
+                               incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                               incoming().memberUids.hasAll(existing().memberUids) &&
+                               request.auth.uid in incoming().memberUids &&
+                               request.auth.uid in incoming().participants &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'participants', 'updatedAt']) &&
+                               incoming().participants.diff(existing().participants).affectedKeys().hasOnly([request.auth.uid]) &&
+                               isValidParticipant(
+                                 incoming().participants[request.auth.uid],
+                                 request.auth.uid,
+                                 existing().challengeMushafPages
+                               ) &&
+                               incoming().participants[request.auth.uid].currentPage == 0 &&
+                               incoming().participants[request.auth.uid].paused == false
+                             ) ||
+                             // Action 2: Non-owner leaves Challenge
+                             (
+                               request.auth.uid in existing().memberUids &&
+                               request.auth.uid != existing().ownerId &&
+                               !(request.auth.uid in incoming().memberUids) &&
+                               !(request.auth.uid in incoming().participants) &&
+                               incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                               existing().memberUids.hasAll(incoming().memberUids) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'participants', 'updatedAt']) &&
+                               incoming().participants.diff(existing().participants).affectedKeys().hasOnly([request.auth.uid])
+                             ) ||
+                             // Action 3: Member updates ONLY their own progress or Sisters-only pause while ACTIVE & before endsAt
+                             (
+                               request.auth.uid in existing().memberUids &&
+                               existing().challengeStatus == 'ACTIVE' &&
+                               existing().endsAt is timestamp &&
+                               request.time < existing().endsAt &&
+                               request.auth.uid in incoming().participants &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['participants', 'updatedAt']) &&
+                               incoming().participants.diff(existing().participants).affectedKeys().hasOnly([request.auth.uid]) &&
+                               isValidParticipant(
+                                 incoming().participants[request.auth.uid],
+                                 request.auth.uid,
+                                 existing().challengeMushafPages
+                               ) &&
+                               (
+                                 !(request.auth.uid in existing().participants) ||
+                                 incoming().participants[request.auth.uid].genderRole == existing().participants[request.auth.uid].genderRole
+                               )
+                             ) ||
+                             // Action 4: Owner starts challenge from LOBBY -> ACTIVE
+                             (
+                               request.auth.uid == existing().ownerId &&
+                               existing().challengeStatus == 'LOBBY' &&
+                               incoming().challengeStatus == 'ACTIVE' &&
+                               incoming().startedAt is timestamp &&
+                               incoming().startedAt <= request.time &&
+                               incoming().endsAt is timestamp &&
+                               incoming().endsAt > request.time &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['challengeStatus', 'startedAt', 'endsAt', 'updatedAt'])
+                             ) ||
+                             // Action 5: Owner ends active challenge early -> ENDED
+                             (
+                               request.auth.uid == existing().ownerId &&
+                               existing().challengeStatus == 'ACTIVE' &&
+                               incoming().challengeStatus == 'ENDED' &&
+                               incoming().endsAt is timestamp &&
+                               incoming().endsAt <= request.time &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['challengeStatus', 'endsAt', 'updatedAt'])
+                             ) ||
+                             // Action 6: Owner renames challenge or starts a fresh rematch round
+                             (
+                               request.auth.uid == existing().ownerId &&
+                               incoming().challengeStatus == 'LOBBY' &&
+                               !('startedAt' in incoming()) &&
+                               !('endsAt' in incoming()) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'circleName', 'challengeStatus', 'challengeDurationDays',
+                                 'allowLateJoin', 'participants', 'startedAt', 'endsAt', 'updatedAt'
+                               ]) &&
+                               incoming().participants.keys().hasOnly(existing().memberUids)
+                             )
+                           )
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(circleId) &&
+                       existing().ownerId == request.auth.uid;
+    }
+  }
+}

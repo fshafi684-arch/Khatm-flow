@@ -1,0 +1,351 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.BackupAndGroupHelper
+import com.example.domain.DateHelper
+import com.example.domain.KhatmFlowBackupData
+import com.example.domain.PacingCalculator
+import com.example.domain.PrayerTimesHelper
+import com.example.model.AppLanguage
+import com.example.model.AppSettings
+import com.example.model.CityPreset
+import com.example.model.DailySplitMode
+import com.example.model.GroupJuzClaim
+import com.example.model.GroupKhatmCircle
+import com.example.model.PrayerSlot
+import com.example.model.PrayerTimesCache
+import com.example.model.ReadingPlan
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.khatmFlowDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "khatmflow_plan_prefs"
+)
+
+data class PersistedPlanState(
+    val plan: ReadingPlan?,
+    val groupKhatm: GroupKhatmCircle,
+    val settings: AppSettings,
+    val prayerTimesCache: PrayerTimesCache,
+    val simulatedDayOffset: Int
+)
+
+class PlanPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val HAS_PLAN = booleanPreferencesKey("has_plan")
+        val KHATM_COUNT = intPreferencesKey("khatm_count")
+        val TARGET_DATE_ISO = stringPreferencesKey("target_date_iso")
+        val MUSHAF_PAGES = intPreferencesKey("mushaf_pages")
+        val SPLIT_MODE = stringPreferencesKey("split_mode")
+        val CURRENT_PAGE = intPreferencesKey("current_page")
+        val START_DATE_ISO = stringPreferencesKey("start_date_iso")
+        val ORIGINAL_DAILY_PAGES = doublePreferencesKey("original_daily_pages")
+        val EXPECTED_BASELINE_PAGE = intPreferencesKey("expected_baseline_page")
+        val DAILY_ANCHOR_DATE_ISO = stringPreferencesKey("daily_anchor_date_iso")
+        val DAILY_START_PAGE = intPreferencesKey("daily_start_page")
+        val COMPLETED_PRAYERS = stringPreferencesKey("completed_prayers")
+        val SINGLE_DAILY_COMPLETED = booleanPreferencesKey("single_daily_completed")
+        val IS_PAUSED = booleanPreferencesKey("is_paused")
+        val PAUSED_AT_DATE_ISO = stringPreferencesKey("paused_at_date_iso")
+        val SIMULATED_DAY_OFFSET = intPreferencesKey("simulated_day_offset")
+
+        // Step 4: Group Khatm & App Settings
+        val GROUP_KHATM_JSON = stringPreferencesKey("group_khatm_json")
+        val DARK_MODE_ENABLED = booleanPreferencesKey("dark_mode_enabled")
+        val HIJRI_OFFSET_DAYS = intPreferencesKey("hijri_offset_days")
+
+        // Step 5: Prayer Times, Location & Reader Translation Preference
+        val CITY_PRESET = stringPreferencesKey("city_preset")
+        val MANUAL_CITY = stringPreferencesKey("manual_city")
+        val MANUAL_COUNTRY = stringPreferencesKey("manual_country")
+        val DETECTED_LAT = doublePreferencesKey("detected_lat")
+        val DETECTED_LON = doublePreferencesKey("detected_lon")
+        val SHOW_QURAN_TRANSLATION = booleanPreferencesKey("show_quran_translation")
+        val PRAYER_TIMES_JSON = stringPreferencesKey("prayer_times_json")
+        val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val USER_FIRST_NAME = stringPreferencesKey("user_first_name")
+        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val JUMUAH_KAHF_REMINDER_ENABLED = booleanPreferencesKey("jumuah_kahf_reminder_enabled")
+        val MISSED_PRAYER_REMINDER_ENABLED = booleanPreferencesKey("missed_prayer_reminder_enabled")
+    }
+
+    val persistedStateFlow: Flow<PersistedPlanState> = context.khatmFlowDataStore.data.map { prefs ->
+        val simulatedOffset = (prefs[Keys.SIMULATED_DAY_OFFSET] ?: 0).coerceAtLeast(0)
+        val cityPreset = runCatching {
+            CityPreset.valueOf(prefs[Keys.CITY_PRESET] ?: CityPreset.ADDIS_ABABA.name)
+        }.getOrDefault(CityPreset.ADDIS_ABABA)
+
+        val settings = AppSettings(
+            darkModeEnabled = prefs[Keys.DARK_MODE_ENABLED] ?: false,
+            hijriOffsetDays = (prefs[Keys.HIJRI_OFFSET_DAYS] ?: 0).coerceIn(-1, 1),
+            cityPreset = cityPreset,
+            manualCity = prefs[Keys.MANUAL_CITY] ?: "Addis Ababa",
+            manualCountry = prefs[Keys.MANUAL_COUNTRY] ?: "Ethiopia",
+            detectedLat = prefs[Keys.DETECTED_LAT],
+            detectedLon = prefs[Keys.DETECTED_LON],
+            showQuranTranslation = prefs[Keys.SHOW_QURAN_TRANSLATION] ?: true,
+            appLanguage = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]),
+            userFirstName = prefs[Keys.USER_FIRST_NAME] ?: "",
+            notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            jumuahKahfReminderEnabled = prefs[Keys.JUMUAH_KAHF_REMINDER_ENABLED] ?: true,
+            missedPrayerReminderEnabled = prefs[Keys.MISSED_PRAYER_REMINDER_ENABLED] ?: true
+        )
+        val groupKhatm = decodeGroupCircle(prefs[Keys.GROUP_KHATM_JSON])
+        val realTodayIso = DateHelper.todayIso()
+        val prayerTimesCache = decodePrayerTimes(prefs[Keys.PRAYER_TIMES_JSON])
+            ?: PrayerTimesHelper.fallbackTimingsForPreset(cityPreset, realTodayIso)
+
+        val hasPlan = prefs[Keys.HAS_PLAN] ?: false
+        if (!hasPlan) {
+            return@map PersistedPlanState(
+                plan = null,
+                groupKhatm = groupKhatm,
+                settings = settings,
+                prayerTimesCache = prayerTimesCache,
+                simulatedDayOffset = simulatedOffset
+            )
+        }
+
+        val effectiveTodayIso = DateHelper.addDays(realTodayIso, simulatedOffset)
+        val khatmCount = (prefs[Keys.KHATM_COUNT] ?: 1).coerceIn(1, 3)
+        val targetDateIso = prefs[Keys.TARGET_DATE_ISO] ?: DateHelper.RAMADAN_START_ISO
+        val mushafPages = (prefs[Keys.MUSHAF_PAGES] ?: 604).coerceAtLeast(1)
+        val splitMode = runCatching {
+            DailySplitMode.valueOf(prefs[Keys.SPLIT_MODE] ?: DailySplitMode.FIVE_PRAYERS.name)
+        }.getOrDefault(DailySplitMode.FIVE_PRAYERS)
+        val totalPages = PacingCalculator.calculateTotalPages(mushafPages, khatmCount)
+        val currentPage = (prefs[Keys.CURRENT_PAGE] ?: 0).coerceIn(0, totalPages)
+        val dailyAnchorDateIso = prefs[Keys.DAILY_ANCHOR_DATE_ISO] ?: effectiveTodayIso
+        val startDateIso = prefs[Keys.START_DATE_ISO] ?: dailyAnchorDateIso
+        val expectedBaselinePage = (prefs[Keys.EXPECTED_BASELINE_PAGE] ?: 0).coerceIn(0, totalPages)
+        val originalDailyPages = prefs[Keys.ORIGINAL_DAILY_PAGES]
+            ?: PacingCalculator.calculateOriginalDailyPages(totalPages, startDateIso, targetDateIso)
+        val dailyStartPage = (prefs[Keys.DAILY_START_PAGE] ?: currentPage).coerceIn(0, totalPages)
+        val completedPrayers = (prefs[Keys.COMPLETED_PRAYERS] ?: "")
+            .split(",")
+            .filter { it.isNotBlank() }
+            .mapNotNull { name -> runCatching { PrayerSlot.valueOf(name) }.getOrNull() }
+            .toSet()
+        val singleDailyCompleted = prefs[Keys.SINGLE_DAILY_COMPLETED] ?: false
+        val isPaused = prefs[Keys.IS_PAUSED] ?: false
+        val pausedAtDateIso = prefs[Keys.PAUSED_AT_DATE_ISO]?.takeIf { it.isNotBlank() }
+
+        val loaded = ReadingPlan(
+            khatmCount = khatmCount,
+            targetDateIso = targetDateIso,
+            mushafPages = mushafPages,
+            splitMode = splitMode,
+            currentPage = currentPage,
+            startDateIso = startDateIso,
+            originalDailyPages = originalDailyPages,
+            expectedBaselinePage = expectedBaselinePage,
+            dailyAnchorDateIso = dailyAnchorDateIso,
+            dailyStartPage = dailyStartPage,
+            completedPrayers = completedPrayers,
+            singleDailyCompleted = singleDailyCompleted,
+            isPaused = isPaused,
+            pausedAtDateIso = pausedAtDateIso
+        )
+        PersistedPlanState(
+            plan = PacingCalculator.normalizeForDate(loaded, effectiveTodayIso),
+            groupKhatm = groupKhatm,
+            settings = settings,
+            prayerTimesCache = prayerTimesCache,
+            simulatedDayOffset = simulatedOffset
+        )
+    }
+
+    suspend fun savePlan(plan: ReadingPlan) {
+        context.khatmFlowDataStore.edit { prefs ->
+            writePlanToPrefs(prefs, plan)
+        }
+    }
+
+    suspend fun saveGroupKhatm(circle: GroupKhatmCircle) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.GROUP_KHATM_JSON] = encodeGroupCircle(circle)
+        }
+    }
+
+    suspend fun saveSettings(settings: AppSettings) {
+        context.khatmFlowDataStore.edit { prefs ->
+            writeSettingsToPrefs(prefs, settings)
+        }
+    }
+
+    suspend fun savePrayerTimesCache(cache: PrayerTimesCache) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.PRAYER_TIMES_JSON] = encodePrayerTimes(cache)
+        }
+    }
+
+    suspend fun setSimulatedDayOffset(offset: Int) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.SIMULATED_DAY_OFFSET] = offset.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun restoreFullBackup(backup: KhatmFlowBackupData) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs.clear()
+            writeSettingsToPrefs(prefs, backup.settings)
+            prefs[Keys.SIMULATED_DAY_OFFSET] = backup.simulatedDayOffset.coerceAtLeast(0)
+            prefs[Keys.GROUP_KHATM_JSON] = encodeGroupCircle(backup.groupKhatm)
+            if (backup.plan != null) {
+                writePlanToPrefs(prefs, backup.plan)
+            } else {
+                prefs[Keys.HAS_PLAN] = false
+            }
+        }
+    }
+
+    suspend fun clearPlan() {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs.remove(Keys.HAS_PLAN)
+            prefs.remove(Keys.KHATM_COUNT)
+            prefs.remove(Keys.TARGET_DATE_ISO)
+            prefs.remove(Keys.MUSHAF_PAGES)
+            prefs.remove(Keys.SPLIT_MODE)
+            prefs.remove(Keys.CURRENT_PAGE)
+            prefs.remove(Keys.START_DATE_ISO)
+            prefs.remove(Keys.ORIGINAL_DAILY_PAGES)
+            prefs.remove(Keys.EXPECTED_BASELINE_PAGE)
+            prefs.remove(Keys.DAILY_ANCHOR_DATE_ISO)
+            prefs.remove(Keys.DAILY_START_PAGE)
+            prefs.remove(Keys.COMPLETED_PRAYERS)
+            prefs.remove(Keys.SINGLE_DAILY_COMPLETED)
+            prefs.remove(Keys.IS_PAUSED)
+            prefs.remove(Keys.PAUSED_AT_DATE_ISO)
+            prefs[Keys.SIMULATED_DAY_OFFSET] = 0
+        }
+    }
+
+    private fun writeSettingsToPrefs(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        settings: AppSettings
+    ) {
+        prefs[Keys.DARK_MODE_ENABLED] = settings.darkModeEnabled
+        prefs[Keys.HIJRI_OFFSET_DAYS] = settings.hijriOffsetDays.coerceIn(-1, 1)
+        prefs[Keys.CITY_PRESET] = settings.cityPreset.name
+        prefs[Keys.MANUAL_CITY] = settings.manualCity
+        prefs[Keys.MANUAL_COUNTRY] = settings.manualCountry
+        if (settings.detectedLat != null && settings.detectedLon != null) {
+            prefs[Keys.DETECTED_LAT] = settings.detectedLat
+            prefs[Keys.DETECTED_LON] = settings.detectedLon
+        }
+        prefs[Keys.SHOW_QURAN_TRANSLATION] = settings.showQuranTranslation
+        prefs[Keys.APP_LANGUAGE] = settings.appLanguage.code
+        prefs[Keys.USER_FIRST_NAME] = settings.userFirstName.trim().take(24)
+        prefs[Keys.NOTIFICATIONS_ENABLED] = settings.notificationsEnabled
+        prefs[Keys.JUMUAH_KAHF_REMINDER_ENABLED] = settings.jumuahKahfReminderEnabled
+        prefs[Keys.MISSED_PRAYER_REMINDER_ENABLED] = settings.missedPrayerReminderEnabled
+    }
+
+    private fun writePlanToPrefs(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        plan: ReadingPlan
+    ) {
+        prefs[Keys.HAS_PLAN] = true
+        prefs[Keys.KHATM_COUNT] = plan.khatmCount
+        prefs[Keys.TARGET_DATE_ISO] = plan.targetDateIso
+        prefs[Keys.MUSHAF_PAGES] = plan.mushafPages
+        prefs[Keys.SPLIT_MODE] = plan.splitMode.name
+        prefs[Keys.CURRENT_PAGE] = plan.currentPage
+        prefs[Keys.START_DATE_ISO] = plan.startDateIso
+        prefs[Keys.ORIGINAL_DAILY_PAGES] = plan.originalDailyPages
+        prefs[Keys.EXPECTED_BASELINE_PAGE] = plan.expectedBaselinePage
+        prefs[Keys.DAILY_ANCHOR_DATE_ISO] = plan.dailyAnchorDateIso
+        prefs[Keys.DAILY_START_PAGE] = plan.dailyStartPage
+        prefs[Keys.COMPLETED_PRAYERS] = plan.completedPrayers.joinToString(",") { it.name }
+        prefs[Keys.SINGLE_DAILY_COMPLETED] = plan.singleDailyCompleted
+        prefs[Keys.IS_PAUSED] = plan.isPaused
+        prefs[Keys.PAUSED_AT_DATE_ISO] = plan.pausedAtDateIso ?: ""
+    }
+
+    private fun encodePrayerTimes(cache: PrayerTimesCache): String {
+        val timingsObj = JSONObject()
+        cache.timings24h.forEach { (slot, hhmm) ->
+            timingsObj.put(slot.name, hhmm)
+        }
+        return JSONObject().apply {
+            put("locationLabel", cache.locationLabel)
+            put("dateIso", cache.dateIso)
+            put("isFromNetwork", cache.isFromNetwork)
+            put("timings", timingsObj)
+        }.toString()
+    }
+
+    private fun decodePrayerTimes(raw: String?): PrayerTimesCache? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val root = JSONObject(raw)
+            val timingsObj = root.getJSONObject("timings")
+            val map = buildMap {
+                PrayerSlot.entries.forEach { slot ->
+                    val time = timingsObj.optString(slot.name, "")
+                    if (time.isNotBlank()) put(slot, time)
+                }
+            }
+            if (map.size < 5) return@runCatching null
+            PrayerTimesCache(
+                locationLabel = root.optString("locationLabel", "Cached Location"),
+                dateIso = root.optString("dateIso", DateHelper.todayIso()),
+                timings24h = map,
+                isFromNetwork = root.optBoolean("isFromNetwork", true)
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeGroupCircle(circle: GroupKhatmCircle): String {
+        val root = JSONObject()
+        root.put("circleName", circle.circleName)
+        val arr = JSONArray()
+        circle.claims.toSortedMap().forEach { (juz, claim) ->
+            arr.put(
+                JSONObject().apply {
+                    put("juz", juz)
+                    put("readerName", claim.readerName)
+                    put("isCompleted", claim.isCompleted)
+                }
+            )
+        }
+        root.put("claims", arr)
+        return root.toString()
+    }
+
+    private fun decodeGroupCircle(raw: String?): GroupKhatmCircle {
+        if (raw.isNullOrBlank()) return BackupAndGroupHelper.defaultSampleGroupCircle()
+        return runCatching {
+            val root = JSONObject(raw)
+            val name = root.optString("circleName", "Family Ramadan Khatm")
+                .ifBlank { "Family Ramadan Khatm" }
+            val claimsMap = linkedMapOf<Int, GroupJuzClaim>()
+            val arr = root.optJSONArray("claims")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val juz = obj.optInt("juz", -1)
+                    val reader = obj.optString("readerName", "").trim()
+                    val done = obj.optBoolean("isCompleted", false)
+                    if (juz in 1..30 && reader.isNotEmpty()) {
+                        claimsMap[juz] = GroupJuzClaim(readerName = reader, isCompleted = done)
+                    }
+                }
+            }
+            GroupKhatmCircle(circleName = name, claims = claimsMap)
+        }.getOrElse {
+            BackupAndGroupHelper.defaultSampleGroupCircle()
+        }
+    }
+}

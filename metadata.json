@@ -1,0 +1,6 @@
+{
+  "name": "KhatmFlow",
+  "description": "A serene Quran reading planner with daily pacing across 5 prayers or a single daily goal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

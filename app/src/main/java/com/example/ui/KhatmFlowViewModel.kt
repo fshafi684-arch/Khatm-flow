@@ -1,0 +1,866 @@
+package com.example.ui
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.KhatmFlowNetworkClient
+import com.example.data.PlanPreferencesRepository
+import com.example.data.QuranPageCacheStore
+import com.example.domain.BackupAndGroupHelper
+import com.example.domain.DateHelper
+import com.example.domain.HijriCalendarHelper
+import com.example.domain.KhatmFlowBackupData
+import com.example.domain.PacingCalculator
+import com.example.domain.PrayerTimesHelper
+import com.example.domain.QuranSpotCheckCatalog
+import com.example.domain.ReadingCoachHelper
+import com.example.model.AppLanguage
+import com.example.model.AppSettings
+import com.example.model.CityPreset
+import com.example.model.DailySplitMode
+import com.example.model.DashboardSummary
+import com.example.model.GroupJuzClaim
+import com.example.model.GroupKhatmCircle
+import com.example.model.JuzRoadmapItem
+import com.example.model.PrayerSlot
+import com.example.model.PrayerTimesCache
+import com.example.model.QuranPageContent
+import com.example.model.ReadingPlan
+import com.example.model.ResumePausePreview
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class DashboardTab {
+    TODAY,
+    ROADMAP,
+    GROUP
+}
+
+data class SetupDraft(
+    val khatmCount: Int = 1,
+    val targetDateIso: String = DateHelper.RAMADAN_START_ISO,
+    val mushafPagesInput: String = "604",
+    val splitMode: DailySplitMode = DailySplitMode.FIVE_PRAYERS
+) {
+    val parsedMushafPages: Int
+        get() = mushafPagesInput.toIntOrNull()?.coerceIn(1, 2000) ?: 604
+
+    val isMushafValid: Boolean
+        get() = (mushafPagesInput.toIntOrNull() ?: 0) in 1..2000
+}
+
+data class QuranReaderUiState(
+    val title: String,
+    val targetSlot: PrayerSlot?,
+    val displayStartPage: Int,
+    val displayEndPage: Int,
+    val madaniPages: List<Int>,
+    val selectedPageIndex: Int = 0,
+    val loadedPages: Map<Int, QuranPageContent> = emptyMap(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+) {
+    val currentMadaniPage: Int
+        get() = madaniPages.getOrElse(selectedPageIndex) { madaniPages.firstOrNull() ?: 1 }
+}
+
+sealed interface KhatmFlowUiState {
+    val settings: AppSettings
+
+    data class Loading(
+        override val settings: AppSettings = AppSettings()
+    ) : KhatmFlowUiState
+
+    data class Setup(
+        val draft: SetupDraft,
+        override val settings: AppSettings
+    ) : KhatmFlowUiState
+
+    data class Dashboard(
+        val plan: ReadingPlan,
+        val summary: DashboardSummary,
+        val effectiveDateIso: String,
+        val hijriDateText: String,
+        val ramadanCountdownDays: Int,
+        val simulatedDayOffset: Int,
+        val selectedTab: DashboardTab,
+        val selectedRoadmapKhatm: Int,
+        val roadmapItems: List<JuzRoadmapItem>,
+        val groupKhatm: GroupKhatmCircle,
+        val prayerTimes: PrayerTimesCache,
+        val nextUpcomingPrayer: PrayerSlot,
+        val missedPrayersToday: List<PrayerSlot>,
+        val isFridayToday: Boolean,
+        val isRefreshingPrayerTimes: Boolean,
+        val prayerTimesError: String?,
+        override val settings: AppSettings,
+        val resumePausePreview: ResumePausePreview? = null,
+        val pageInputError: String? = null
+    ) : KhatmFlowUiState
+}
+
+class KhatmFlowViewModel(
+    private val repository: PlanPreferencesRepository,
+    private val networkClient: KhatmFlowNetworkClient,
+    private val quranCacheStore: QuranPageCacheStore
+) : ViewModel() {
+
+    private val setupDraft = MutableStateFlow(
+        SetupDraft(
+            khatmCount = 1,
+            targetDateIso = defaultTargetDateIso(),
+            mushafPagesInput = "604",
+            splitMode = DailySplitMode.FIVE_PRAYERS
+        )
+    )
+    private val selectedTab = MutableStateFlow(DashboardTab.TODAY)
+    private val selectedRoadmapKhatm = MutableStateFlow<Int?>(null)
+    private val resumePausePreview = MutableStateFlow<ResumePausePreview?>(null)
+    private val pageInputError = MutableStateFlow<String?>(null)
+    private val isRefreshingPrayerTimes = MutableStateFlow(false)
+    private val prayerTimesError = MutableStateFlow<String?>(null)
+
+    private val _quranReaderState = MutableStateFlow<QuranReaderUiState?>(null)
+    val quranReaderState: StateFlow<QuranReaderUiState?> = _quranReaderState.asStateFlow()
+
+    private val _verifiedMadaniPages = MutableStateFlow<Set<Int>>(emptySet())
+    val verifiedMadaniPages: StateFlow<Set<Int>> = _verifiedMadaniPages.asStateFlow()
+
+    private data class DashboardUiOverlay(
+        val tab: DashboardTab,
+        val roadmapKhatm: Int?,
+        val resumePreview: ResumePausePreview?,
+        val pageError: String?,
+        val refreshingPrayerTimes: Boolean,
+        val prayerError: String?
+    )
+
+    private val dashboardOverlay = combine(
+        selectedTab,
+        selectedRoadmapKhatm,
+        resumePausePreview,
+        pageInputError,
+        isRefreshingPrayerTimes,
+        prayerTimesError
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        DashboardUiOverlay(
+            tab = values[0] as DashboardTab,
+            roadmapKhatm = values[1] as Int?,
+            resumePreview = values[2] as ResumePausePreview?,
+            pageError = values[3] as String?,
+            refreshingPrayerTimes = values[4] as Boolean,
+            prayerError = values[5] as String?
+        )
+    }
+
+    val uiState: StateFlow<KhatmFlowUiState> = combine(
+        repository.persistedStateFlow,
+        setupDraft,
+        dashboardOverlay
+    ) { persisted, draft, overlay ->
+        val activePlan = persisted.plan
+        if (activePlan == null) {
+            KhatmFlowUiState.Setup(
+                draft = draft,
+                settings = persisted.settings
+            )
+        } else {
+            val effectiveTodayIso = DateHelper.addDays(
+                DateHelper.todayIso(),
+                persisted.simulatedDayOffset
+            )
+            val normalized = PacingCalculator.normalizeForDate(activePlan, effectiveTodayIso)
+            val summary = PacingCalculator.calculateSummary(normalized, effectiveTodayIso)
+            val activeKhatm = (overlay.roadmapKhatm ?: summary.currentKhatmNumber)
+                .coerceIn(1, normalized.khatmCount.coerceIn(1, 3))
+            val roadmapItems = PacingCalculator.buildJuzRoadmap(
+                plan = normalized,
+                summary = summary,
+                khatmNumber = activeKhatm,
+                todayIso = effectiveTodayIso
+            )
+            val hijriDateText = HijriCalendarHelper
+                .toHijri(effectiveTodayIso, persisted.settings.hijriOffsetDays)
+                .formatted()
+            val ramadanCountdownDays = HijriCalendarHelper.daysUntilRamadan(
+                effectiveTodayIso,
+                persisted.settings.hijriOffsetDays
+            )
+            val nowMinutes = PrayerTimesHelper.currentLocalMinutesOfDay()
+            val nextPrayer = PrayerTimesHelper.findNextUpcomingPrayer(
+                timings24h = persisted.prayerTimesCache.timings24h,
+                nowMinutes = nowMinutes
+            )
+            val missedToday = ReadingCoachHelper.missedPrayersSoFarToday(
+                plan = normalized,
+                prayerTimes = persisted.prayerTimesCache,
+                nowMinutes = nowMinutes
+            )
+
+            KhatmFlowUiState.Dashboard(
+                plan = normalized,
+                summary = summary,
+                effectiveDateIso = effectiveTodayIso,
+                hijriDateText = hijriDateText,
+                ramadanCountdownDays = ramadanCountdownDays,
+                simulatedDayOffset = persisted.simulatedDayOffset,
+                selectedTab = overlay.tab,
+                selectedRoadmapKhatm = activeKhatm,
+                roadmapItems = roadmapItems,
+                groupKhatm = persisted.groupKhatm,
+                prayerTimes = persisted.prayerTimesCache,
+                nextUpcomingPrayer = nextPrayer,
+                missedPrayersToday = missedToday,
+                isFridayToday = ReadingCoachHelper.isFriday(),
+                isRefreshingPrayerTimes = overlay.refreshingPrayerTimes,
+                prayerTimesError = overlay.prayerError,
+                settings = persisted.settings,
+                resumePausePreview = overlay.resumePreview,
+                pageInputError = overlay.pageError
+            )
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = KhatmFlowUiState.Loading()
+    )
+
+    init {
+        refreshPrayerTimesIfStale()
+    }
+
+    private fun refreshPrayerTimesIfStale() {
+        viewModelScope.launch {
+            val persisted = repository.persistedStateFlow.first()
+            val realToday = DateHelper.todayIso()
+            if (persisted.prayerTimesCache.dateIso != realToday || !persisted.prayerTimesCache.isFromNetwork) {
+                fetchPrayerTimesForSettings(persisted.settings)
+            }
+        }
+    }
+
+    fun updateKhatmCount(count: Int) {
+        setupDraft.value = setupDraft.value.copy(khatmCount = count.coerceIn(1, 3))
+    }
+
+    fun updateTargetDateIso(isoDate: String) {
+        setupDraft.value = setupDraft.value.copy(targetDateIso = isoDate)
+    }
+
+    fun selectRamadanStartDate() {
+        setupDraft.value = setupDraft.value.copy(targetDateIso = DateHelper.RAMADAN_START_ISO)
+    }
+
+    fun updateMushafPagesInput(input: String) {
+        val digitsOnly = input.filter { it.isDigit() }.take(4)
+        setupDraft.value = setupDraft.value.copy(mushafPagesInput = digitsOnly)
+    }
+
+    fun selectMushafPreset(pages: Int) {
+        setupDraft.value = setupDraft.value.copy(mushafPagesInput = pages.toString())
+    }
+
+    fun updateSplitMode(mode: DailySplitMode) {
+        setupDraft.value = setupDraft.value.copy(splitMode = mode)
+    }
+
+    fun createPlanFromSetup() {
+        val draft = setupDraft.value
+        val todayIso = DateHelper.todayIso()
+        val newPlan = PacingCalculator.createPlan(
+            khatmCount = draft.khatmCount,
+            targetDateIso = draft.targetDateIso,
+            mushafPages = draft.parsedMushafPages,
+            splitMode = draft.splitMode,
+            todayIso = todayIso
+        )
+        resetTransientUi()
+        viewModelScope.launch {
+            repository.setSimulatedDayOffset(0)
+            repository.savePlan(newPlan)
+        }
+    }
+
+    fun startDemoPlan() {
+        val todayIso = DateHelper.todayIso()
+        val demoPlan = PacingCalculator.createDemoPlan(todayIso)
+        resetTransientUi()
+        viewModelScope.launch {
+            repository.setSimulatedDayOffset(0)
+            repository.savePlan(demoPlan)
+        }
+    }
+
+    fun selectTab(tab: DashboardTab) {
+        selectedTab.value = tab
+    }
+
+    fun selectRoadmapKhatm(khatmNumber: Int) {
+        selectedRoadmapKhatm.value = khatmNumber
+    }
+
+    // Pause Mode
+    fun togglePauseSchedule(shouldPause: Boolean) {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        if (shouldPause) {
+            val paused = PacingCalculator.pauseSchedule(state.plan, state.effectiveDateIso)
+            resumePausePreview.value = null
+            viewModelScope.launch {
+                repository.savePlan(paused)
+            }
+        } else {
+            val preview = PacingCalculator.buildResumePausePreview(state.plan, state.effectiveDateIso)
+            if (preview.pausedDays <= 0) {
+                val resumed = PacingCalculator.resumeWithExtendedTargetDate(state.plan, state.effectiveDateIso)
+                resumePausePreview.value = null
+                viewModelScope.launch {
+                    repository.savePlan(resumed)
+                }
+            } else {
+                resumePausePreview.value = preview
+            }
+        }
+    }
+
+    fun resumeWithRecalculatedPace() {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val resumed = PacingCalculator.resumeWithRecalculatedPace(state.plan, state.effectiveDateIso)
+        resumePausePreview.value = null
+        viewModelScope.launch {
+            repository.savePlan(resumed)
+        }
+    }
+
+    fun resumeWithExtendedTargetDate() {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val resumed = PacingCalculator.resumeWithExtendedTargetDate(state.plan, state.effectiveDateIso)
+        resumePausePreview.value = null
+        viewModelScope.launch {
+            repository.savePlan(resumed)
+        }
+    }
+
+    fun dismissResumeDialog() {
+        resumePausePreview.value = null
+    }
+
+    // Reading & Manual Page Actions
+    fun togglePrayer(slot: PrayerSlot) {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        if (state.plan.isPaused) return
+        val updated = PacingCalculator.togglePrayer(state.plan, slot, state.effectiveDateIso)
+        pageInputError.value = null
+        viewModelScope.launch {
+            repository.savePlan(updated)
+        }
+    }
+
+    fun toggleSingleDailyComplete() {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        if (state.plan.isPaused) return
+        val updated = PacingCalculator.toggleSingleDaily(state.plan, state.effectiveDateIso)
+        pageInputError.value = null
+        viewModelScope.launch {
+            repository.savePlan(updated)
+        }
+    }
+
+    fun updateManualPage(pageText: String): Boolean {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return false
+        val totalPages = PacingCalculator.calculateTotalPages(state.plan.mushafPages, state.plan.khatmCount)
+        val parsed = pageText.trim().toIntOrNull()
+        if (parsed == null || parsed < 0 || parsed > totalPages) {
+            pageInputError.value = "Enter a page between 0 and $totalPages"
+            return false
+        }
+        pageInputError.value = null
+        val updated = PacingCalculator.setManualCurrentPage(state.plan, parsed, state.effectiveDateIso)
+        viewModelScope.launch {
+            repository.savePlan(updated)
+        }
+        return true
+    }
+
+    fun redistributeMissedPages() {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val updated = PacingCalculator.redistributeMissedPages(state.plan, state.effectiveDateIso)
+        pageInputError.value = null
+        viewModelScope.launch {
+            repository.savePlan(updated)
+        }
+    }
+
+    fun extendTargetDate() {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val updated = PacingCalculator.extendTargetDate(state.plan, state.effectiveDateIso)
+        pageInputError.value = null
+        viewModelScope.launch {
+            repository.savePlan(updated)
+        }
+    }
+
+    fun simulateNextDay() {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val nextOffset = state.simulatedDayOffset + 1
+        pageInputError.value = null
+        viewModelScope.launch {
+            repository.setSimulatedDayOffset(nextOffset)
+        }
+    }
+
+    fun resetSimulatedDate() {
+        pageInputError.value = null
+        viewModelScope.launch {
+            repository.setSimulatedDayOffset(0)
+        }
+    }
+
+    fun clearPageInputError() {
+        pageInputError.value = null
+    }
+
+    fun resetPlan() {
+        resetTransientUi()
+        viewModelScope.launch {
+            repository.clearPlan()
+        }
+    }
+
+    // Group Khatm Circle Actions
+    fun claimGroupJuz(juzNumber: Int, readerName: String) {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val cleaned = readerName.trim()
+        if (juzNumber !in 1..30 || cleaned.isEmpty()) return
+        val updatedClaims = state.groupKhatm.claims.toMutableMap()
+        updatedClaims[juzNumber] = GroupJuzClaim(readerName = cleaned, isCompleted = false)
+        val updatedCircle = state.groupKhatm.copy(claims = updatedClaims)
+        viewModelScope.launch {
+            repository.saveGroupKhatm(updatedCircle)
+        }
+    }
+
+    fun toggleGroupJuzCompleted(juzNumber: Int) {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val existing = state.groupKhatm.claims[juzNumber] ?: return
+        val updatedClaims = state.groupKhatm.claims.toMutableMap()
+        updatedClaims[juzNumber] = existing.copy(isCompleted = !existing.isCompleted)
+        val updatedCircle = state.groupKhatm.copy(claims = updatedClaims)
+        viewModelScope.launch {
+            repository.saveGroupKhatm(updatedCircle)
+        }
+    }
+
+    fun releaseGroupJuz(juzNumber: Int) {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val updatedClaims = state.groupKhatm.claims.toMutableMap()
+        updatedClaims.remove(juzNumber)
+        val updatedCircle = state.groupKhatm.copy(claims = updatedClaims)
+        viewModelScope.launch {
+            repository.saveGroupKhatm(updatedCircle)
+        }
+    }
+
+    fun updateGroupCircle(circleName: String, resetAllClaims: Boolean) {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val cleanedName = circleName.trim().ifEmpty { "Family Ramadan Khatm" }
+        val updatedCircle = GroupKhatmCircle(
+            circleName = cleanedName,
+            claims = if (resetAllClaims) emptyMap() else state.groupKhatm.claims
+        )
+        viewModelScope.launch {
+            repository.saveGroupKhatm(updatedCircle)
+        }
+    }
+
+    // Settings, Prayer Times & Location Actions
+    fun setAppLanguage(language: AppLanguage) {
+        val currentSettings = uiState.value.settings
+        if (currentSettings.appLanguage == language) return
+        val updated = currentSettings.copy(appLanguage = language)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setDarkMode(enabled: Boolean) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(darkModeEnabled = enabled)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setHijriOffset(offsetDays: Int) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(hijriOffsetDays = offsetDays.coerceIn(-1, 1))
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setShowQuranTranslation(show: Boolean) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(showQuranTranslation = show)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setUserFirstName(name: String) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(userFirstName = name.trim().take(24))
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(notificationsEnabled = enabled)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setJumuahKahfReminderEnabled(enabled: Boolean) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(jumuahKahfReminderEnabled = enabled)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setMissedPrayerReminderEnabled(enabled: Boolean) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(missedPrayerReminderEnabled = enabled)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun selectCityPreset(preset: CityPreset) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(
+            cityPreset = preset,
+            manualCity = if (preset.apiCity.isNotEmpty()) preset.apiCity else currentSettings.manualCity,
+            manualCountry = if (preset.apiCountry.isNotEmpty()) preset.apiCountry else currentSettings.manualCountry
+        )
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+            if (preset != CityPreset.MANUAL && preset != CityPreset.GPS) {
+                fetchPrayerTimesForSettings(updated)
+            }
+        }
+    }
+
+    fun updateManualCityPrayerTimes(city: String, country: String) {
+        val cleanCity = city.trim()
+        val cleanCountry = country.trim()
+        if (cleanCity.isEmpty() || cleanCountry.isEmpty()) {
+            prayerTimesError.value = "Enter both city and country"
+            return
+        }
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(
+            cityPreset = CityPreset.MANUAL,
+            manualCity = cleanCity,
+            manualCountry = cleanCountry
+        )
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+            fetchPrayerTimesForSettings(updated)
+        }
+    }
+
+    fun updateLocationCoordinatesPrayerTimes(latitude: Double, longitude: Double) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(
+            cityPreset = CityPreset.GPS,
+            detectedLat = latitude,
+            detectedLon = longitude
+        )
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+            fetchPrayerTimesForSettings(updated)
+        }
+    }
+
+    private suspend fun fetchPrayerTimesForSettings(settings: AppSettings) {
+        isRefreshingPrayerTimes.value = true
+        prayerTimesError.value = null
+        val realTodayIso = DateHelper.todayIso()
+
+        val result = when (settings.cityPreset) {
+            CityPreset.GPS -> {
+                val lat = settings.detectedLat
+                val lon = settings.detectedLon
+                if (lat != null && lon != null) {
+                    networkClient.fetchPrayerTimesByCoordinates(
+                        latitude = lat,
+                        longitude = lon,
+                        locationLabel = "My Location",
+                        dateIso = realTodayIso
+                    )
+                } else {
+                    Result.failure(IllegalStateException("Coordinates unavailable"))
+                }
+            }
+            CityPreset.MANUAL -> {
+                networkClient.fetchPrayerTimesByCity(
+                    city = settings.manualCity,
+                    country = settings.manualCountry,
+                    locationLabel = "${settings.manualCity}, ${settings.manualCountry}",
+                    dateIso = realTodayIso
+                )
+            }
+            else -> {
+                networkClient.fetchPrayerTimesByCity(
+                    city = settings.cityPreset.apiCity,
+                    country = settings.cityPreset.apiCountry,
+                    locationLabel = settings.cityPreset.label,
+                    dateIso = realTodayIso
+                )
+            }
+        }
+
+        result.onSuccess { freshTimes ->
+            repository.savePrayerTimesCache(freshTimes)
+            prayerTimesError.value = null
+        }.onFailure {
+            // Keep existing cache or store preset fallback so it still works offline
+            val currentCache = repository.persistedStateFlow.first().prayerTimesCache
+            if (!currentCache.isFromNetwork) {
+                repository.savePrayerTimesCache(
+                    PrayerTimesHelper.fallbackTimingsForPreset(settings.cityPreset, realTodayIso)
+                )
+            }
+            prayerTimesError.value = "Offline — showing cached prayer times"
+        }
+        isRefreshingPrayerTimes.value = false
+    }
+
+    // In-Card Quran Preview Drawer
+    fun openQuranReader(
+        slot: PrayerSlot?,
+        displayStartPage: Int,
+        displayEndPage: Int
+    ) {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
+        val mushafPages = state.plan.mushafPages
+        val safeStart = displayStartPage.coerceAtLeast(1)
+        val safeEnd = displayEndPage.coerceAtLeast(safeStart)
+        val cappedEnd = minOf(safeEnd, safeStart + 29)
+        val madaniPages = (safeStart..cappedEnd)
+            .map { PrayerTimesHelper.mapToMadaniPage(it, mushafPages) }
+            .distinct()
+
+        val title = if (slot != null) {
+            "${slot.displayName} • Pages $safeStart–$safeEnd"
+        } else {
+            "Today's Reading • Pages $safeStart–$safeEnd"
+        }
+
+        _quranReaderState.value = QuranReaderUiState(
+            title = title,
+            targetSlot = slot,
+            displayStartPage = safeStart,
+            displayEndPage = safeEnd,
+            madaniPages = madaniPages,
+            selectedPageIndex = 0,
+            isLoading = true
+        )
+
+        loadPagesForReader(madaniPages, targetIndex = 0)
+    }
+
+    fun openSurahAlKahf() {
+        val pages = (QuranSpotCheckCatalog.SURAH_AL_KAHF_START_PAGE..QuranSpotCheckCatalog.SURAH_AL_KAHF_END_PAGE).toList()
+        _quranReaderState.value = QuranReaderUiState(
+            title = "Surah Al-Kahf • Pages 293–304",
+            targetSlot = null,
+            displayStartPage = QuranSpotCheckCatalog.SURAH_AL_KAHF_START_PAGE,
+            displayEndPage = QuranSpotCheckCatalog.SURAH_AL_KAHF_END_PAGE,
+            madaniPages = pages,
+            selectedPageIndex = 0,
+            isLoading = true
+        )
+        loadPagesForReader(pages, targetIndex = 0)
+    }
+
+    fun openQuranReaderAtPage(displayPage: Int) {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard
+        val mushafPages = state?.plan?.mushafPages ?: 604
+        val safeStart = displayPage.coerceIn(1, mushafPages)
+        val safeEnd = minOf(safeStart + 9, mushafPages)
+        val madaniPages = (safeStart..safeEnd)
+            .map { PrayerTimesHelper.mapToMadaniPage(it, mushafPages) }
+            .distinct()
+        _quranReaderState.value = QuranReaderUiState(
+            title = "Quran Reader • Pages $safeStart–$safeEnd",
+            targetSlot = null,
+            displayStartPage = safeStart,
+            displayEndPage = safeEnd,
+            madaniPages = madaniPages,
+            selectedPageIndex = 0,
+            isLoading = true
+        )
+        loadPagesForReader(madaniPages, targetIndex = 0)
+    }
+
+    fun markMadaniPageVerified(madaniPage: Int) {
+        if (madaniPage in 1..604) {
+            _verifiedMadaniPages.value = _verifiedMadaniPages.value + madaniPage
+        }
+    }
+
+    fun selectReaderPage(index: Int) {
+        val current = _quranReaderState.value ?: return
+        val safeIndex = index.coerceIn(0, current.madaniPages.lastIndex.coerceAtLeast(0))
+        _quranReaderState.value = current.copy(selectedPageIndex = safeIndex, errorMessage = null)
+        val pageNum = current.madaniPages.getOrNull(safeIndex) ?: return
+        if (!current.loadedPages.containsKey(pageNum)) {
+            loadPagesForReader(listOf(pageNum), targetIndex = safeIndex)
+        }
+    }
+
+    fun retryReaderPage() {
+        val current = _quranReaderState.value ?: return
+        val pageNum = current.currentMadaniPage
+        loadPagesForReader(listOf(pageNum), targetIndex = current.selectedPageIndex)
+    }
+
+    private fun loadPagesForReader(pagesToLoad: List<Int>, targetIndex: Int) {
+        viewModelScope.launch {
+            val cachedMap = quranCacheStore.getCachedPages(pagesToLoad)
+            val existing = _quranReaderState.value ?: return@launch
+            val mergedInitial = existing.loadedPages + cachedMap
+            val targetPage = existing.madaniPages.getOrNull(targetIndex) ?: pagesToLoad.first()
+            val needsNetworkForTarget = !mergedInitial.containsKey(targetPage)
+
+            _quranReaderState.value = existing.copy(
+                loadedPages = mergedInitial,
+                isLoading = needsNetworkForTarget,
+                errorMessage = null
+            )
+
+            // Fetch target page first for snappy display, then warm remaining pages in range
+            val orderedToFetch = buildList {
+                if (!mergedInitial.containsKey(targetPage)) add(targetPage)
+                pagesToLoad.forEach { p ->
+                    if (p != targetPage && !mergedInitial.containsKey(p)) add(p)
+                }
+            }
+
+            for (pageNum in orderedToFetch) {
+                val fetched = networkClient.fetchQuranPage(pageNum)
+                val latestState = _quranReaderState.value ?: break
+                fetched.onSuccess { content ->
+                    quranCacheStore.savePage(content)
+                    _quranReaderState.value = latestState.copy(
+                        loadedPages = latestState.loadedPages + (pageNum to content),
+                        isLoading = false,
+                        errorMessage = null
+                    )
+                }.onFailure {
+                    if (pageNum == latestState.currentMadaniPage) {
+                        _quranReaderState.value = latestState.copy(
+                            isLoading = false,
+                            errorMessage = "Unable to load Page $pageNum offline. Connect once to cache it."
+                        )
+                    }
+                    break
+                }
+            }
+            _quranReaderState.value = _quranReaderState.value?.copy(isLoading = false)
+        }
+    }
+
+    fun finishReadingAndMarkComplete() {
+        val reader = _quranReaderState.value ?: return
+        val state = uiState.value as? KhatmFlowUiState.Dashboard
+        if (state != null && !state.plan.isPaused) {
+            if (reader.targetSlot != null) {
+                if (reader.targetSlot !in state.plan.completedPrayers) {
+                    togglePrayer(reader.targetSlot)
+                }
+            } else {
+                if (!state.plan.singleDailyCompleted) {
+                    toggleSingleDailyComplete()
+                }
+            }
+        }
+        _quranReaderState.value = null
+    }
+
+    fun closeQuranReader() {
+        _quranReaderState.value = null
+    }
+
+    // Backup & Restore
+    fun buildBackupJson(): String {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard
+        val backup = if (state != null) {
+            KhatmFlowBackupData(
+                plan = state.plan,
+                groupKhatm = state.groupKhatm,
+                settings = state.settings,
+                simulatedDayOffset = state.simulatedDayOffset
+            )
+        } else {
+            KhatmFlowBackupData(
+                plan = null,
+                groupKhatm = BackupAndGroupHelper.defaultSampleGroupCircle(),
+                settings = uiState.value.settings,
+                simulatedDayOffset = 0
+            )
+        }
+        return BackupAndGroupHelper.exportToJson(backup)
+    }
+
+    fun restoreBackupJson(rawJson: String): Result<Unit> {
+        val parsed = BackupAndGroupHelper.importFromJson(rawJson)
+        return parsed.map { data ->
+            resetTransientUi()
+            viewModelScope.launch {
+                repository.restoreFullBackup(data)
+            }
+        }
+    }
+
+    private fun resetTransientUi() {
+        pageInputError.value = null
+        resumePausePreview.value = null
+        _quranReaderState.value = null
+        selectedTab.value = DashboardTab.TODAY
+        selectedRoadmapKhatm.value = null
+    }
+
+    private fun defaultTargetDateIso(): String {
+        val today = DateHelper.todayIso()
+        return if (DateHelper.daysBetween(today, DateHelper.RAMADAN_START_ISO) > 0) {
+            DateHelper.RAMADAN_START_ISO
+        } else {
+            DateHelper.addDays(today, 30)
+        }
+    }
+
+    class Factory(private val context: Context) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val appContext = context.applicationContext
+            return KhatmFlowViewModel(
+                repository = PlanPreferencesRepository(appContext),
+                networkClient = KhatmFlowNetworkClient(),
+                quranCacheStore = QuranPageCacheStore(appContext)
+            ) as T
+        }
+    }
+}

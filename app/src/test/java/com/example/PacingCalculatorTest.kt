@@ -1,0 +1,635 @@
+package com.example
+
+import com.example.domain.DateHelper
+import com.example.domain.PacingCalculator
+import com.example.model.DailySplitMode
+import com.example.model.PaceStatus
+import com.example.model.PrayerSlot
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class PacingCalculatorTest {
+
+    @Test
+    fun dateHelper_calculatesDaysBetweenRamadanCorrectly() {
+        val days = DateHelper.daysBetween("2026-12-16", DateHelper.RAMADAN_START_ISO)
+        assertEquals(54, days)
+        assertEquals("Feb 8, 2027", DateHelper.formatDisplayDate(DateHelper.RAMADAN_START_ISO))
+    }
+
+    @Test
+    fun demoPlan_splits23PagesAcrossFivePrayersEvenly() {
+        val today = "2026-12-16"
+        val demo = PacingCalculator.createDemoPlan(today)
+        val summary = PacingCalculator.calculateSummary(demo, today)
+
+        assertEquals(1208, summary.totalPages)
+        assertEquals(54, summary.daysLeft)
+        assertEquals(23, summary.todayTargetPages)
+        assertEquals(1, summary.todayStartPage)
+        assertEquals(23, summary.todayEndPage)
+        assertEquals(1, summary.currentJuz)
+        assertEquals(PaceStatus.OnTrack, summary.paceStatus)
+        assertFalse(summary.showRecalibrationBanner)
+
+        val assignments = summary.prayerAssignments
+        assertEquals(5, assignments.size)
+        assertEquals(1..5, assignments[0].startPage..assignments[0].endPage)
+        assertEquals(6..10, assignments[1].startPage..assignments[1].endPage)
+        assertEquals(11..15, assignments[2].startPage..assignments[2].endPage)
+        assertEquals(16..19, assignments[3].startPage..assignments[3].endPage)
+        assertEquals(20..23, assignments[4].startPage..assignments[4].endPage)
+        assertEquals(23, assignments.sumOf { it.pageCount })
+    }
+
+    @Test
+    fun togglingPrayers_updatesCurrentPageAndShowsAheadStatus() {
+        val today = "2026-12-16"
+        var plan = PacingCalculator.createDemoPlan(today)
+
+        plan = PacingCalculator.togglePrayer(plan, PrayerSlot.FAJR, today)
+        assertEquals(5, plan.currentPage)
+
+        val summaryAfterFajr = PacingCalculator.calculateSummary(plan, today)
+        assertEquals(PaceStatus.Ahead(5), summaryAfterFajr.paceStatus)
+
+        plan = PacingCalculator.togglePrayer(plan, PrayerSlot.MAGHRIB, today)
+        assertEquals(9, plan.currentPage)
+
+        plan = PacingCalculator.togglePrayer(plan, PrayerSlot.FAJR, today)
+        assertEquals(4, plan.currentPage)
+    }
+
+    @Test
+    fun singleDailyGoal_completesAndRevertsCleanly() {
+        val today = "2026-12-16"
+        val plan = PacingCalculator.createPlan(
+            khatmCount = 1,
+            targetDateIso = "2026-12-26",
+            mushafPages = 540,
+            splitMode = DailySplitMode.SINGLE_DAILY,
+            todayIso = today
+        )
+        val completed = PacingCalculator.toggleSingleDaily(plan, today)
+        assertTrue(completed.singleDailyCompleted)
+        assertEquals(54, completed.currentPage)
+
+        val reverted = PacingCalculator.toggleSingleDaily(completed, today)
+        assertFalse(reverted.singleDailyCompleted)
+        assertEquals(0, reverted.currentPage)
+    }
+
+    @Test
+    fun manualPageUpdate_updatesKhatmAndJuzCorrectly() {
+        val today = "2026-12-16"
+        val plan = PacingCalculator.createDemoPlan(today)
+        val updated = PacingCalculator.setManualCurrentPage(plan, 626, today)
+        val summary = PacingCalculator.calculateSummary(updated, today)
+
+        assertEquals(626, summary.currentPage)
+        assertEquals(2, summary.currentKhatmNumber)
+        assertEquals(22, summary.pageInCurrentMushaf)
+        assertEquals(2, summary.currentJuz)
+    }
+
+    @Test
+    fun simulatedMissedDay_triggersBehindStatusAndRecalibrationBanner() {
+        val startDay = "2026-12-16"
+        val plan = PacingCalculator.createDemoPlan(startDay)
+        val nextDay = DateHelper.addDays(startDay, 1)
+
+        val summary = PacingCalculator.calculateSummary(plan, nextDay)
+        assertEquals(1, summary.daysElapsed)
+        assertEquals(23, summary.expectedPageToday)
+        assertEquals(PaceStatus.Behind(23), summary.paceStatus)
+        assertTrue(summary.showRecalibrationBanner)
+    }
+
+    @Test
+    fun optionA_redistributeMissedPages_keepsTargetDateAndUpdatesDailyPace() {
+        val startDay = "2026-12-16"
+        val plan = PacingCalculator.createPlan(
+            khatmCount = 1,
+            targetDateIso = "2026-12-26",
+            mushafPages = 100,
+            splitMode = DailySplitMode.FIVE_PRAYERS,
+            todayIso = startDay
+        )
+        // Simulate 2 missed days (10 pages/day originally -> 20 pages behind, 8 days remaining)
+        val day2 = DateHelper.addDays(startDay, 2)
+        val behindSummary = PacingCalculator.calculateSummary(plan, day2)
+        assertEquals(PaceStatus.Behind(20), behindSummary.paceStatus)
+        assertTrue(behindSummary.showRecalibrationBanner)
+
+        val redistributed = PacingCalculator.redistributeMissedPages(plan, day2)
+        val afterSummary = PacingCalculator.calculateSummary(redistributed, day2)
+
+        assertEquals("2026-12-26", redistributed.targetDateIso)
+        assertEquals(12.5, afterSummary.exactPagesPerDay, 0.01)
+        assertEquals(13, afterSummary.todayTargetPages)
+        assertEquals(PaceStatus.OnTrack, afterSummary.paceStatus)
+        assertFalse(afterSummary.showRecalibrationBanner)
+    }
+
+    @Test
+    fun optionB_extendTargetDate_keepsComfortablePaceAndShiftsDateForward() {
+        val startDay = "2026-12-16"
+        val plan = PacingCalculator.createPlan(
+            khatmCount = 1,
+            targetDateIso = "2026-12-26",
+            mushafPages = 100,
+            splitMode = DailySplitMode.FIVE_PRAYERS,
+            todayIso = startDay
+        )
+        // Miss 2 full days -> 100 pages left at 10 pages/day = 10 days needed from 2026-12-18 -> 2026-12-28
+        val day2 = DateHelper.addDays(startDay, 2)
+        val extended = PacingCalculator.extendTargetDate(plan, day2)
+        val afterSummary = PacingCalculator.calculateSummary(extended, day2)
+
+        assertEquals("2026-12-28", extended.targetDateIso)
+        assertEquals(10.0, afterSummary.exactPagesPerDay, 0.01)
+        assertEquals(10, afterSummary.todayTargetPages)
+        assertEquals(PaceStatus.OnTrack, afterSummary.paceStatus)
+        assertFalse(afterSummary.showRecalibrationBanner)
+    }
+
+    @Test
+    fun pauseMode_doesNotAccumulateMissedDaysOrShowBehindBanner() {
+        val startDay = "2026-12-16"
+        val plan = PacingCalculator.createDemoPlan(startDay)
+        val paused = PacingCalculator.pauseSchedule(plan, startDay)
+
+        val threeDaysLater = DateHelper.addDays(startDay, 3)
+        val summary = PacingCalculator.calculateSummary(paused, threeDaysLater)
+
+        assertTrue(summary.isPaused)
+        assertEquals(3, summary.pausedDays)
+        assertEquals(PaceStatus.Paused, summary.paceStatus)
+        assertFalse(summary.showRecalibrationBanner)
+        assertEquals(0, summary.expectedPageToday)
+    }
+
+    @Test
+    fun resumeFromPause_supportsRecalculateOrExtendTargetDate() {
+        val startDay = "2026-12-16"
+        val plan = PacingCalculator.createPlan(
+            khatmCount = 1,
+            targetDateIso = "2026-12-26",
+            mushafPages = 100,
+            splitMode = DailySplitMode.FIVE_PRAYERS,
+            todayIso = startDay
+        )
+        val paused = PacingCalculator.pauseSchedule(plan, startDay)
+        val resumeDay = DateHelper.addDays(startDay, 2) // 2 paused days, 8 days left before Dec 26
+
+        val preview = PacingCalculator.buildResumePausePreview(paused, resumeDay)
+        assertEquals(2, preview.pausedDays)
+        assertEquals("2026-12-28", preview.extendedTargetDateIso)
+        assertEquals(12.5, preview.recalculatedDailyPages, 0.01)
+
+        val recalculated = PacingCalculator.resumeWithRecalculatedPace(paused, resumeDay)
+        assertFalse(recalculated.isPaused)
+        assertEquals("2026-12-26", recalculated.targetDateIso)
+        assertEquals(13, PacingCalculator.calculateSummary(recalculated, resumeDay).todayTargetPages)
+
+        val extended = PacingCalculator.resumeWithExtendedTargetDate(paused, resumeDay)
+        assertFalse(extended.isPaused)
+        assertEquals("2026-12-28", extended.targetDateIso)
+        assertEquals(10, PacingCalculator.calculateSummary(extended, resumeDay).todayTargetPages)
+    }
+
+    @Test
+    fun juzRoadmap_scalesMadaniAndIndoPakAndTracksStatusAcrossKhatms() {
+        val today = "2026-12-16"
+        // Madani 604 ranges
+        assertEquals(1..21, PacingCalculator.getJuzPageRange(1, 604))
+        assertEquals(22..41, PacingCalculator.getJuzPageRange(2, 604))
+        assertEquals(582..604, PacingCalculator.getJuzPageRange(30, 604))
+
+        // Indo-Pak 540 ranges
+        assertEquals(1..18, PacingCalculator.getJuzPageRange(1, 540))
+        assertEquals(523..540, PacingCalculator.getJuzPageRange(30, 540))
+
+        // Multi-Khatm Demo Plan at page 615 (Khatm 1 complete, Khatm 2 Juz 1 in progress at p.11/21)
+        val demo = PacingCalculator.setManualCurrentPage(PacingCalculator.createDemoPlan(today), 615, today)
+        val summary = PacingCalculator.calculateSummary(demo, today)
+
+        val khatm1Roadmap = PacingCalculator.buildJuzRoadmap(demo, summary, 1, today)
+        assertEquals(30, khatm1Roadmap.size)
+        assertTrue(khatm1Roadmap.all { it.status == com.example.model.JuzCardStatus.COMPLETED })
+
+        val khatm2Roadmap = PacingCalculator.buildJuzRoadmap(demo, summary, 2, today)
+        assertEquals(com.example.model.JuzCardStatus.IN_PROGRESS, khatm2Roadmap[0].status)
+        assertEquals(11, khatm2Roadmap[0].pagesReadInJuz)
+        assertEquals(21, khatm2Roadmap[0].totalPagesInJuz)
+        assertEquals(com.example.model.JuzCardStatus.UPCOMING, khatm2Roadmap[1].status)
+        assertTrue(khatm2Roadmap[1].estimatedCompletionDateIso != null)
+    }
+
+    @Test
+    fun hijriOffset_shiftsHijriDateAndRamadanCountdown() {
+        val today = "2026-12-16"
+        val baseCountdown = com.example.domain.HijriCalendarHelper.daysUntilRamadan(today, 0)
+        val earlierMoon = com.example.domain.HijriCalendarHelper.daysUntilRamadan(today, 1)
+        val laterMoon = com.example.domain.HijriCalendarHelper.daysUntilRamadan(today, -1)
+
+        assertEquals(54, baseCountdown)
+        assertEquals(53, earlierMoon)
+        assertEquals(55, laterMoon)
+
+        val hijriBase = com.example.domain.HijriCalendarHelper.toHijri(today, 0)
+        val hijriPlusOne = com.example.domain.HijriCalendarHelper.toHijri(today, 1)
+        assertTrue(hijriBase.year >= 1448)
+        assertTrue(hijriBase.formatted() != hijriPlusOne.formatted())
+    }
+
+    @Test
+    fun groupKhatmAndBackupJson_roundTripsCleanly() {
+        val today = "2026-12-16"
+        val plan = PacingCalculator.setManualCurrentPage(PacingCalculator.createDemoPlan(today), 45, today)
+        val circle = com.example.domain.BackupAndGroupHelper.defaultSampleGroupCircle()
+        val summaryText = com.example.domain.BackupAndGroupHelper.formatGroupShareText(circle)
+        assertTrue(summaryText.contains("Family Ramadan Khatm"))
+        assertTrue(summaryText.contains("6/30 Juz complete"))
+        assertTrue(summaryText.contains("Available Juz"))
+
+        val backup = com.example.domain.KhatmFlowBackupData(
+            plan = plan,
+            groupKhatm = circle,
+            settings = com.example.model.AppSettings(darkModeEnabled = true, hijriOffsetDays = 1),
+            simulatedDayOffset = 2
+        )
+        val json = com.example.domain.BackupAndGroupHelper.exportToJson(backup)
+        val restored = com.example.domain.BackupAndGroupHelper.importFromJson(json).getOrThrow()
+
+        assertEquals(45, restored.plan?.currentPage)
+        assertEquals(true, restored.settings.darkModeEnabled)
+        assertEquals(1, restored.settings.hijriOffsetDays)
+        assertEquals(2, restored.simulatedDayOffset)
+        assertEquals("Family Ramadan Khatm", restored.groupKhatm.circleName)
+        assertEquals(10, restored.groupKhatm.claims.size)
+    }
+
+    @Test
+    fun prayerTimesHelper_formatsCleanlyAndIdentifiesNextUpcomingPrayer() {
+        assertEquals("05:18", com.example.domain.PrayerTimesHelper.cleanRawTiming("05:18 (EAT)"))
+        assertEquals("05:18 AM", com.example.domain.PrayerTimesHelper.formatTo12Hour("05:18 (EAT)"))
+        assertEquals("12:24 PM", com.example.domain.PrayerTimesHelper.formatTo12Hour("12:24"))
+        assertEquals("06:10 PM", com.example.domain.PrayerTimesHelper.formatTo12Hour("18:10"))
+
+        val sampleTimes = com.example.domain.PrayerTimesHelper.fallbackTimingsForPreset(
+            com.example.model.CityPreset.ADDIS_ABABA,
+            "2026-12-16"
+        ).timings24h
+
+        // 04:30 -> FAJR
+        assertEquals(
+            PrayerSlot.FAJR,
+            com.example.domain.PrayerTimesHelper.findNextUpcomingPrayer(sampleTimes, 4 * 60 + 30)
+        )
+        // 13:00 -> ASR (15:42)
+        assertEquals(
+            PrayerSlot.ASR,
+            com.example.domain.PrayerTimesHelper.findNextUpcomingPrayer(sampleTimes, 13 * 60)
+        )
+        // 21:00 (after Isha 19:22) -> wraps to FAJR
+        assertEquals(
+            PrayerSlot.FAJR,
+            com.example.domain.PrayerTimesHelper.findNextUpcomingPrayer(sampleTimes, 21 * 60)
+        )
+
+        // Multi-Khatm & Indo-Pak to Madani page mapping
+        assertEquals(1, com.example.domain.PrayerTimesHelper.mapToMadaniPage(605, 604))
+        assertEquals(604, com.example.domain.PrayerTimesHelper.mapToMadaniPage(540, 540))
+    }
+
+    @Test
+    fun networkParsers_parseAladhanAndAlQuranPayloads() {
+        val aladhanPayload = """
+            {
+              "code": 200,
+              "data": {
+                "timings": {
+                  "Fajr": "05:18 (EAT)",
+                  "Dhuhr": "12:24 (EAT)",
+                  "Asr": "15:42 (EAT)",
+                  "Maghrib": "18:10 (EAT)",
+                  "Isha": "19:22 (EAT)"
+                }
+              }
+            }
+        """.trimIndent()
+
+        val parsedTimes = com.example.data.KhatmFlowNetworkClient.parseAladhanTimings(
+            rawJson = aladhanPayload,
+            locationLabel = "Addis Ababa, Ethiopia",
+            dateIso = "2026-12-16"
+        )
+        assertEquals("05:18", parsedTimes.timings24h[PrayerSlot.FAJR])
+        assertEquals("19:22", parsedTimes.timings24h[PrayerSlot.ISHA])
+        assertTrue(parsedTimes.isFromNetwork)
+
+        val uthmaniPayload = """
+            {
+              "code": 200,
+              "data": {
+                "ayahs": [
+                  {
+                    "number": 1,
+                    "text": "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ",
+                    "numberInSurah": 1,
+                    "surah": {
+                      "number": 1,
+                      "name": "سُورَةُ ٱلْفَاتِحَةِ",
+                      "englishName": "Al-Faatiha"
+                    }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val englishPayload = """
+            {
+              "code": 200,
+              "data": {
+                "ayahs": [
+                  {
+                    "number": 1,
+                    "text": "In the name of Allah, the Entirely Merciful, the Especially Merciful."
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsedPage = com.example.data.KhatmFlowNetworkClient.parseAlQuranPage(
+            uthmaniJson = uthmaniPayload,
+            englishJson = englishPayload,
+            pageNumber = 1
+        )
+        assertEquals(1, parsedPage.pageNumber)
+        assertEquals(1, parsedPage.ayahs.size)
+        assertEquals("Al-Faatiha", parsedPage.ayahs[0].surahEnglishName)
+        assertTrue(parsedPage.ayahs[0].englishText?.contains("Merciful") == true)
+    }
+
+    @Test
+    fun liveGroupCircle_inviteCodeValidationAndShareSummary_workCorrectly() {
+        val code = com.example.data.GroupKhatmFirestoreRepository.generateInviteCode()
+        assertTrue(code.startsWith("KF"))
+        assertEquals(8, code.length)
+        assertTrue(com.example.data.GroupKhatmFirestoreRepository.isValidCircleId(code))
+        assertFalse(com.example.data.GroupKhatmFirestoreRepository.isValidCircleId("ab"))
+        assertFalse(com.example.data.GroupKhatmFirestoreRepository.isValidCircleId("BAD/ID"))
+
+        val circle = com.example.domain.BackupAndGroupHelper.defaultSampleGroupCircle()
+        val liveInviteSummary = com.example.domain.BackupAndGroupHelper.formatGroupShareText(
+            circle = circle,
+            inviteCode = "KF84M2P9"
+        )
+        assertTrue(liveInviteSummary.contains("Live Invite Code: KF84M2P9"))
+        assertTrue(liveInviteSummary.contains("Join by Code (KF84M2P9)"))
+    }
+
+    @Test
+    fun appLanguage_resolvesCodesTranslationsRtlAndBackupRoundTrip() {
+        assertEquals(com.example.model.AppLanguage.ENGLISH, com.example.model.AppLanguage.fromCode("en"))
+        assertEquals(com.example.model.AppLanguage.AMHARIC, com.example.model.AppLanguage.fromCode("am"))
+        assertEquals(com.example.model.AppLanguage.OROMIC, com.example.model.AppLanguage.fromCode("om"))
+        assertEquals(com.example.model.AppLanguage.ARABIC, com.example.model.AppLanguage.fromCode("ar"))
+        assertEquals(com.example.model.AppLanguage.ENGLISH, com.example.model.AppLanguage.fromCode("unknown"))
+
+        assertFalse(com.example.model.AppLanguage.ENGLISH.isRtl)
+        assertFalse(com.example.model.AppLanguage.AMHARIC.isRtl)
+        assertFalse(com.example.model.AppLanguage.OROMIC.isRtl)
+        assertTrue(com.example.model.AppLanguage.ARABIC.isRtl)
+
+        val en = com.example.ui.stringsForLanguage(com.example.model.AppLanguage.ENGLISH)
+        val am = com.example.ui.stringsForLanguage(com.example.model.AppLanguage.AMHARIC)
+        val om = com.example.ui.stringsForLanguage(com.example.model.AppLanguage.OROMIC)
+        val ar = com.example.ui.stringsForLanguage(com.example.model.AppLanguage.ARABIC)
+
+        assertEquals("Today", en.tabToday)
+        assertEquals("ዛሬ", am.tabToday)
+        assertEquals("Har'a", om.tabToday)
+        assertEquals("اليوم", ar.tabToday)
+        assertEquals(4, setOf(en.todaysReadingTitle, am.todaysReadingTitle, om.todaysReadingTitle, ar.todaysReadingTitle).size)
+
+        val backup = com.example.domain.KhatmFlowBackupData(
+            plan = PacingCalculator.createDemoPlan("2026-12-16"),
+            groupKhatm = com.example.domain.BackupAndGroupHelper.defaultSampleGroupCircle(),
+            settings = com.example.model.AppSettings(
+                appLanguage = com.example.model.AppLanguage.OROMIC,
+                userFirstName = "Fatima",
+                notificationsEnabled = true,
+                jumuahKahfReminderEnabled = true,
+                missedPrayerReminderEnabled = false
+            ),
+            simulatedDayOffset = 0
+        )
+        val json = com.example.domain.BackupAndGroupHelper.exportToJson(backup)
+        val restored = com.example.domain.BackupAndGroupHelper.importFromJson(json).getOrThrow()
+        assertEquals(com.example.model.AppLanguage.OROMIC, restored.settings.appLanguage)
+        assertEquals("Fatima", restored.settings.userFirstName)
+        assertTrue(restored.settings.notificationsEnabled)
+        assertTrue(restored.settings.jumuahKahfReminderEnabled)
+        assertFalse(restored.settings.missedPrayerReminderEnabled)
+    }
+
+    @Test
+    fun challengeEvaluator_enforcesSistersOnlyPauseAndFairPaceRanking() {
+        val dayMs = 86_400_000L
+        val startMs = 1_700_000_000_000L
+        val endMs = startMs + 10 * dayMs // 10-day challenge, minActiveDays = 2.5
+
+        // Sister read 400 pages across 6 active days (66.67 pages/day), paused 4 days (capped at 3.5d = 35% of 10d) -> projects to 604 pages
+        val sisterInput = com.example.domain.ChallengeParticipantInput(
+            uid = "u_sister",
+            displayName = "Amina",
+            genderRole = com.example.model.ChallengeGenderRole.SISTER,
+            agreedToRules = true,
+            currentPage = 400,
+            autoSyncFromPlan = false,
+            paused = false,
+            pausedAtMillis = null,
+            accumulatedPausedMillis = 4 * dayMs,
+            finishedAllAtMillis = null,
+            lastDeltaPages = 15,
+            lastUpdateMethod = "MANUAL",
+            lastUpdatedAtMillis = startMs + 6 * dayMs
+        )
+        // Brother tries to have accumulatedPausedMillis set (must be ignored by evaluator!)
+        val brotherInput = com.example.domain.ChallengeParticipantInput(
+            uid = "u_brother",
+            displayName = "Yusuf",
+            genderRole = com.example.model.ChallengeGenderRole.BROTHER,
+            agreedToRules = true,
+            currentPage = 420,
+            autoSyncFromPlan = false,
+            paused = true,
+            pausedAtMillis = startMs + 6 * dayMs,
+            accumulatedPausedMillis = 4 * dayMs,
+            finishedAllAtMillis = null,
+            lastDeltaPages = 15,
+            lastUpdateMethod = "MANUAL",
+            lastUpdatedAtMillis = startMs + 7 * dayMs
+        )
+
+        val standingsRankMode = com.example.domain.ChallengeEvaluator.evaluate(
+            rawStatus = com.example.model.ChallengeStatus.ACTIVE,
+            startedAtMillis = startMs,
+            endsAtMillis = endMs,
+            durationDays = 10,
+            mushafPages = 604,
+            fairPaceMode = com.example.model.ChallengeFairPaceMode.COMPETE_ON_RANK,
+            participants = listOf(brotherInput, sisterInput),
+            nowMillis = endMs + 1_000L // past deadline -> locks to ENDED
+        )
+
+        assertEquals(com.example.model.ChallengeStatus.ENDED, standingsRankMode.effectiveStatus)
+        assertEquals(0L, standingsRankMode.remainingMillis)
+        assertEquals("Amina", standingsRankMode.winner?.displayName)
+
+        val amina = standingsRankMode.rankedParticipants.first { it.uid == "u_sister" }
+        val yusuf = standingsRankMode.rankedParticipants.first { it.uid == "u_brother" }
+        assertTrue(amina.paceProjectionApplied)
+        assertEquals(604, amina.evaluatedPages)
+        assertFalse(yusuf.paused)
+        assertEquals(0.0, yusuf.excusedPausedDays, 0.001)
+        assertEquals(420, yusuf.evaluatedPages)
+
+        // Honor badge mode keeps raw page order (Yusuf 1st) and grants Amina honor badge
+        val standingsHonorMode = com.example.domain.ChallengeEvaluator.evaluate(
+            rawStatus = com.example.model.ChallengeStatus.ENDED,
+            startedAtMillis = startMs,
+            endsAtMillis = endMs,
+            durationDays = 10,
+            mushafPages = 604,
+            fairPaceMode = com.example.model.ChallengeFairPaceMode.HONOR_BADGE,
+            participants = listOf(brotherInput, sisterInput),
+            nowMillis = endMs
+        )
+        assertEquals("Yusuf", standingsHonorMode.winner?.displayName)
+        val aminaHonor = standingsHonorMode.rankedParticipants.first { it.uid == "u_sister" }
+        assertTrue(aminaHonor.fairPaceHonorBadge)
+    }
+
+    @Test
+    fun challengeEvaluator_antiCheatChecksWorkCleanly() {
+        assertTrue(
+            com.example.domain.ChallengeEvaluator.requiresSpotCheckQuiz(
+                com.example.model.ChallengeAntiCheatMode.MUSHAF_SPOT_CHECK,
+                previousPage = 10,
+                newPage = 15
+            )
+        )
+        assertFalse(
+            com.example.domain.ChallengeEvaluator.requiresSpotCheckQuiz(
+                com.example.model.ChallengeAntiCheatMode.MUSHAF_SPOT_CHECK,
+                previousPage = 10,
+                newPage = 14
+            )
+        )
+        assertFalse(
+            com.example.domain.ChallengeEvaluator.requiresSpotCheckQuiz(
+                com.example.model.ChallengeAntiCheatMode.IN_APP_VERIFIED,
+                previousPage = 10,
+                newPage = 50
+            )
+        )
+
+        val now = 1_700_000_000_000L
+        assertTrue(com.example.domain.ChallengeEvaluator.isJumpTooFast(10, 75, now - 3_600_000L, now))
+        assertTrue(com.example.domain.ChallengeEvaluator.isJumpTooFast(10, 45, now - 5 * 60_000L, now))
+        assertFalse(com.example.domain.ChallengeEvaluator.isJumpTooFast(10, 25, now - 3_600_000L, now))
+    }
+
+    @Test
+    fun quranSpotCheckAndReadingCoach_localizeAndGenerateQuestionsCleanly() {
+        assertEquals(293, com.example.domain.QuranSpotCheckCatalog.SURAH_AL_KAHF_START_PAGE)
+        assertEquals(304, com.example.domain.QuranSpotCheckCatalog.SURAH_AL_KAHF_END_PAGE)
+
+        val kahfQ = com.example.domain.QuranSpotCheckCatalog.generateSpotCheckQuestion(
+            enteredPage = 295,
+            challengeMushafPages = 604
+        )
+        assertEquals(18, kahfQ.correctSurah.number)
+        assertEquals("Al-Kahf", kahfQ.correctSurah.englishName)
+        assertEquals(4, kahfQ.options.size)
+        assertEquals(4, kahfQ.options.distinctBy { it.number }.size)
+        assertTrue(kahfQ.options.any { it.number == 18 })
+
+        val today = "2026-12-16"
+        val plan = PacingCalculator.createDemoPlan(today)
+        val summary = PacingCalculator.calculateSummary(plan, today)
+        val sampleTimes = com.example.domain.PrayerTimesHelper.fallbackTimingsForPreset(
+            com.example.model.CityPreset.ADDIS_ABABA,
+            today
+        ).timings24h
+        val missed = com.example.domain.ReadingCoachHelper.missedPrayersSoFarToday(
+            plan = plan,
+            prayerTimes = com.example.model.PrayerTimesCache(
+                locationLabel = "Addis Ababa",
+                dateIso = today,
+                timings24h = sampleTimes
+            ),
+            nowMinutes = 16 * 60 + 15 // after Fajr, Dhuhr, Asr + 25m
+        )
+        assertTrue(missed.contains(PrayerSlot.FAJR))
+        assertTrue(missed.contains(PrayerSlot.DHUHR))
+        assertTrue(missed.contains(PrayerSlot.ASR))
+        assertFalse(missed.contains(PrayerSlot.MAGHRIB))
+
+        val pausedMissed = com.example.domain.ReadingCoachHelper.missedPrayersSoFarToday(
+            plan = plan.copy(isPaused = true),
+            prayerTimes = com.example.model.PrayerTimesCache(
+                locationLabel = "Addis Ababa",
+                dateIso = today,
+                timings24h = sampleTimes
+            ),
+            nowMinutes = 16 * 60 + 15
+        )
+        assertTrue(pausedMissed.isEmpty())
+
+        val bannerFridayEn = com.example.domain.ReadingCoachHelper.buildTodayCoachBanner(
+            language = com.example.model.AppLanguage.ENGLISH,
+            firstName = "bilal",
+            summary = summary,
+            missedPrayers = missed,
+            isFridayToday = true
+        )
+        assertTrue(bannerFridayEn.greeting.contains("Assalamu Alaikum, bilal"))
+        assertTrue(bannerFridayEn.isFridayKahf)
+        assertTrue(bannerFridayEn.message.contains("Surah Al-Kahf"))
+
+        val bannerAr = com.example.domain.ReadingCoachHelper.buildTodayCoachBanner(
+            language = com.example.model.AppLanguage.ARABIC,
+            firstName = "سارة",
+            summary = summary,
+            missedPrayers = listOf(PrayerSlot.ASR),
+            isFridayToday = false
+        )
+        assertTrue(bannerAr.greeting.contains("السلام عليكم"))
+        assertTrue(bannerAr.greeting.contains("سارة"))
+        assertTrue(bannerAr.message.contains("العصر"))
+
+        val sampleCircle = com.example.data.LiveGroupCircle(
+            id = "KF123456",
+            circleName = "Test Family",
+            challengeDurationDays = 30,
+            challengeMushafPages = 604
+        )
+        com.example.model.AppLanguage.entries.forEach { lang ->
+            val rules = com.example.ui.buildLocalizedChallengeRules(sampleCircle, lang)
+            assertEquals(6, rules.size)
+            assertTrue(rules.all { it.title.isNotBlank() && it.body.isNotBlank() })
+        }
+    }
+}

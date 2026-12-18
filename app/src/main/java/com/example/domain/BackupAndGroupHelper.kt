@@ -1,0 +1,222 @@
+package com.example.domain
+
+import com.example.model.AppLanguage
+import com.example.model.AppSettings
+import com.example.model.DailySplitMode
+import com.example.model.GroupJuzClaim
+import com.example.model.GroupKhatmCircle
+import com.example.model.PrayerSlot
+import com.example.model.ReadingPlan
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class KhatmFlowBackupData(
+    val plan: ReadingPlan?,
+    val groupKhatm: GroupKhatmCircle,
+    val settings: AppSettings,
+    val simulatedDayOffset: Int
+)
+
+/**
+ * Pure JSON backup/restore codec and WhatsApp/Telegram Group Khatm formatter.
+ */
+object BackupAndGroupHelper {
+
+    fun defaultSampleGroupCircle(): GroupKhatmCircle {
+        val sampleClaims = linkedMapOf(
+            1 to GroupJuzClaim("Me", isCompleted = true),
+            2 to GroupJuzClaim("Mom", isCompleted = true),
+            3 to GroupJuzClaim("Ahmed", isCompleted = true),
+            5 to GroupJuzClaim("Fatima", isCompleted = true),
+            6 to GroupJuzClaim("Dad", isCompleted = true),
+            7 to GroupJuzClaim("Aisha", isCompleted = true),
+            8 to GroupJuzClaim("Me", isCompleted = false),
+            9 to GroupJuzClaim("Yusuf", isCompleted = false),
+            10 to GroupJuzClaim("Mom", isCompleted = false),
+            30 to GroupJuzClaim("Zainab", isCompleted = false)
+        )
+        return GroupKhatmCircle(
+            circleName = "Family Ramadan Khatm",
+            claims = sampleClaims
+        )
+    }
+
+    fun formatGroupShareText(circle: GroupKhatmCircle, inviteCode: String? = null): String {
+        val completed = (1..30).filter { circle.claims[it]?.isCompleted == true }
+        val inProgress = (1..30).filter {
+            val c = circle.claims[it]
+            c != null && !c.isCompleted
+        }
+        val available = (1..30).filter { circle.claims[it] == null }
+
+        return buildString {
+            append("Our ${circle.circleName} is ${completed.size}/30 Juz complete!")
+            if (!inviteCode.isNullOrBlank()) {
+                append("\nLive Invite Code: $inviteCode")
+            }
+            if (inProgress.isNotEmpty()) {
+                val claimedSummary = inProgress.joinToString(", ") { juz ->
+                    val name = circle.claims[juz]?.readerName.orEmpty()
+                    "$juz ($name)"
+                }
+                append("\nIn progress (${inProgress.size}): Juz $claimedSummary")
+            }
+            if (available.isNotEmpty()) {
+                append("\nAvailable Juz (${available.size}): ${available.joinToString(", ")}")
+                if (!inviteCode.isNullOrBlank()) {
+                    append("\n\nOpen KhatmFlow -> Group Khatm -> Join by Code ($inviteCode) to claim your Juz live!")
+                } else {
+                    append("\n\nReply with a Juz number to claim your portion!")
+                }
+            } else if (completed.size == 30) {
+                append("\n\nAll 30 Juz are complete! May Allah accept from everyone.")
+            } else {
+                append("\n\nAll 30 Juz are claimed! May Allah bless our reading.")
+            }
+        }
+    }
+
+    fun exportToJson(backup: KhatmFlowBackupData): String {
+        val root = JSONObject()
+        root.put("version", 1)
+        root.put("simulatedDayOffset", backup.simulatedDayOffset)
+
+        val settingsJson = JSONObject().apply {
+            put("darkModeEnabled", backup.settings.darkModeEnabled)
+            put("hijriOffsetDays", backup.settings.hijriOffsetDays)
+            put("appLanguage", backup.settings.appLanguage.code)
+            put("userFirstName", backup.settings.userFirstName)
+            put("notificationsEnabled", backup.settings.notificationsEnabled)
+            put("jumuahKahfReminderEnabled", backup.settings.jumuahKahfReminderEnabled)
+            put("missedPrayerReminderEnabled", backup.settings.missedPrayerReminderEnabled)
+        }
+        root.put("settings", settingsJson)
+
+        val groupJson = JSONObject().apply {
+            put("circleName", backup.groupKhatm.circleName)
+            val claimsArray = JSONArray()
+            backup.groupKhatm.claims.toSortedMap().forEach { (juz, claim) ->
+                claimsArray.put(
+                    JSONObject().apply {
+                        put("juz", juz)
+                        put("readerName", claim.readerName)
+                        put("isCompleted", claim.isCompleted)
+                    }
+                )
+            }
+            put("claims", claimsArray)
+        }
+        root.put("groupKhatm", groupJson)
+
+        if (backup.plan != null) {
+            val p = backup.plan
+            val planJson = JSONObject().apply {
+                put("khatmCount", p.khatmCount)
+                put("targetDateIso", p.targetDateIso)
+                put("mushafPages", p.mushafPages)
+                put("splitMode", p.splitMode.name)
+                put("currentPage", p.currentPage)
+                put("startDateIso", p.startDateIso)
+                put("originalDailyPages", p.originalDailyPages)
+                put("expectedBaselinePage", p.expectedBaselinePage)
+                put("dailyAnchorDateIso", p.dailyAnchorDateIso)
+                put("dailyStartPage", p.dailyStartPage)
+                put("completedPrayers", JSONArray(p.completedPrayers.map { it.name }))
+                put("singleDailyCompleted", p.singleDailyCompleted)
+                put("isPaused", p.isPaused)
+                put("pausedAtDateIso", p.pausedAtDateIso ?: "")
+            }
+            root.put("plan", planJson)
+        }
+
+        return root.toString()
+    }
+
+    fun importFromJson(rawJson: String): Result<KhatmFlowBackupData> = runCatching {
+        val root = JSONObject(rawJson.trim())
+        val simulatedOffset = root.optInt("simulatedDayOffset", 0).coerceAtLeast(0)
+
+        val settingsObj = root.optJSONObject("settings")
+        val settings = AppSettings(
+            darkModeEnabled = settingsObj?.optBoolean("darkModeEnabled", false) ?: false,
+            hijriOffsetDays = (settingsObj?.optInt("hijriOffsetDays", 0) ?: 0).coerceIn(-1, 1),
+            appLanguage = AppLanguage.fromCode(settingsObj?.optString("appLanguage", "en")),
+            userFirstName = settingsObj?.optString("userFirstName", "")?.take(24) ?: "",
+            notificationsEnabled = settingsObj?.optBoolean("notificationsEnabled", true) ?: true,
+            jumuahKahfReminderEnabled = settingsObj?.optBoolean("jumuahKahfReminderEnabled", true) ?: true,
+            missedPrayerReminderEnabled = settingsObj?.optBoolean("missedPrayerReminderEnabled", true) ?: true
+        )
+
+        val groupObj = root.optJSONObject("groupKhatm")
+        val groupCircle = if (groupObj != null) {
+            val name = groupObj.optString("circleName", "Family Ramadan Khatm")
+                .ifBlank { "Family Ramadan Khatm" }
+            val claimsMap = linkedMapOf<Int, GroupJuzClaim>()
+            val claimsArr = groupObj.optJSONArray("claims")
+            if (claimsArr != null) {
+                for (i in 0 until claimsArr.length()) {
+                    val item = claimsArr.optJSONObject(i) ?: continue
+                    val juz = item.optInt("juz", -1)
+                    val reader = item.optString("readerName", "").trim()
+                    val done = item.optBoolean("isCompleted", false)
+                    if (juz in 1..30 && reader.isNotEmpty()) {
+                        claimsMap[juz] = GroupJuzClaim(readerName = reader, isCompleted = done)
+                    }
+                }
+            }
+            GroupKhatmCircle(circleName = name, claims = claimsMap)
+        } else {
+            defaultSampleGroupCircle()
+        }
+
+        val planObj = root.optJSONObject("plan")
+        val plan = if (planObj != null) {
+            val khatmCount = planObj.optInt("khatmCount", 1).coerceIn(1, 3)
+            val mushafPages = planObj.optInt("mushafPages", 604).coerceAtLeast(1)
+            val totalPages = PacingCalculator.calculateTotalPages(mushafPages, khatmCount)
+            val targetDateIso = planObj.optString("targetDateIso", DateHelper.RAMADAN_START_ISO)
+            val splitModeName = planObj.optString("splitMode", DailySplitMode.FIVE_PRAYERS.name)
+            val splitMode = runCatching { DailySplitMode.valueOf(splitModeName) }
+                .getOrDefault(DailySplitMode.FIVE_PRAYERS)
+            val startDateIso = planObj.optString("startDateIso", DateHelper.todayIso())
+            val originalDaily = planObj.optDouble(
+                "originalDailyPages",
+                PacingCalculator.calculateOriginalDailyPages(totalPages, startDateIso, targetDateIso)
+            )
+            val prayersArr = planObj.optJSONArray("completedPrayers")
+            val prayersSet = buildSet {
+                if (prayersArr != null) {
+                    for (i in 0 until prayersArr.length()) {
+                        runCatching { PrayerSlot.valueOf(prayersArr.getString(i)) }.getOrNull()
+                            ?.let(::add)
+                    }
+                }
+            }
+            ReadingPlan(
+                khatmCount = khatmCount,
+                targetDateIso = targetDateIso,
+                mushafPages = mushafPages,
+                splitMode = splitMode,
+                currentPage = planObj.optInt("currentPage", 0).coerceIn(0, totalPages),
+                startDateIso = startDateIso,
+                originalDailyPages = originalDaily,
+                expectedBaselinePage = planObj.optInt("expectedBaselinePage", 0).coerceIn(0, totalPages),
+                dailyAnchorDateIso = planObj.optString("dailyAnchorDateIso", DateHelper.todayIso()),
+                dailyStartPage = planObj.optInt("dailyStartPage", 0).coerceIn(0, totalPages),
+                completedPrayers = prayersSet,
+                singleDailyCompleted = planObj.optBoolean("singleDailyCompleted", false),
+                isPaused = planObj.optBoolean("isPaused", false),
+                pausedAtDateIso = planObj.optString("pausedAtDateIso", "").takeIf { it.isNotBlank() }
+            )
+        } else {
+            null
+        }
+
+        KhatmFlowBackupData(
+            plan = plan,
+            groupKhatm = groupCircle,
+            settings = settings,
+            simulatedDayOffset = simulatedOffset
+        )
+    }
+}
