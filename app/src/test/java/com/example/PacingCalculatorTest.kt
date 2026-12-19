@@ -632,4 +632,73 @@ class PacingCalculatorTest {
             assertTrue(rules.all { it.title.isNotBlank() && it.body.isNotBlank() })
         }
     }
+
+    @Test
+    fun bundledOfflineQuran_hasAll604Pages114SurahsAndCleanBismillah() {
+        val assetFile = java.io.File("src/main/assets/${com.example.data.BundledQuranRepository.ASSET_NAME}")
+        assertTrue("Expected bundled asset at ${assetFile.path}", assetFile.exists())
+
+        val index = assetFile.inputStream().use { stream ->
+            com.example.data.BundledQuranRepository.parseGzipStream(stream)
+        }
+        assertEquals(604, index.pages.size)
+        assertEquals(114, index.surahStartPages.size)
+        assertEquals(30, index.juzStartPages.size)
+        assertEquals(293, index.startPageForSurah(18))
+        assertTrue(index.surahsOnPage(293).contains(18))
+        assertTrue(index.surahsInJuz(30).contains(114))
+
+        val page1First = index.getPage(1)?.ayahs?.first()
+        assertTrue(page1First != null)
+        assertFalse(page1First!!.arabicText.startsWith("\uFEFF"))
+
+        // Surah 2 verse 1 should strip Bismillah prefix for Mushaf display
+        val baqarahFirst = index.getPage(2)?.ayahs?.first()
+        assertTrue(baqarahFirst != null)
+        val strippedBaqarah = com.example.data.BundledQuranRepository.stripLeadingBismillahForMushaf(
+            surahNumber = baqarahFirst!!.surahNumber,
+            numberInSurah = baqarahFirst.numberInSurah,
+            rawArabicText = baqarahFirst.arabicText
+        )
+        assertFalse(strippedBaqarah.startsWith(com.example.data.BundledQuranRepository.BISMILLAH_DISPLAY))
+        assertTrue(strippedBaqarah.isNotBlank())
+
+        // Surah 1 verse 1 keeps Bismillah as Ayah 1
+        val fatihaStripped = com.example.data.BundledQuranRepository.stripLeadingBismillahForMushaf(
+            surahNumber = 1,
+            numberInSurah = 1,
+            rawArabicText = page1First.arabicText
+        )
+        assertTrue(fatihaStripped.startsWith(com.example.data.BundledQuranRepository.BISMILLAH_DISPLAY))
+
+        // Arabic-Indic digit conversion
+        assertEquals("٦٠٤", com.example.data.BundledQuranRepository.toArabicIndicDigits(604))
+    }
+
+    @Test
+    fun reciterCatalogAndReaderSettingsBackup_workCorrectly() {
+        val defaultReciter = com.example.audio.ReciterCatalog.findById("alzain")
+        assertEquals("alzain", defaultReciter.id)
+        assertTrue(defaultReciter.isFeatured)
+        assertTrue(defaultReciter.buildSurahUrl(18).endsWith("018.mp3"))
+        assertTrue(com.example.audio.ReciterCatalog.reciters.size == 4)
+
+        val backup = com.example.domain.KhatmFlowBackupData(
+            plan = PacingCalculator.createDemoPlan("2026-12-16"),
+            groupKhatm = com.example.domain.BackupAndGroupHelper.defaultSampleGroupCircle(),
+            settings = com.example.model.AppSettings(
+                readerDisplayMode = com.example.model.ReaderDisplayMode.AYAH_CARDS,
+                mushafZoomScale = 1.45f,
+                mushafPageTint = com.example.model.MushafPageTint.NIGHT,
+                selectedReciterId = "alafasy"
+            ),
+            simulatedDayOffset = 0
+        )
+        val json = com.example.domain.BackupAndGroupHelper.exportToJson(backup)
+        val restored = com.example.domain.BackupAndGroupHelper.importFromJson(json).getOrThrow()
+        assertEquals(com.example.model.ReaderDisplayMode.AYAH_CARDS, restored.settings.readerDisplayMode)
+        assertEquals(1.45f, restored.settings.mushafZoomScale, 0.01f)
+        assertEquals(com.example.model.MushafPageTint.NIGHT, restored.settings.mushafPageTint)
+        assertEquals("alafasy", restored.settings.selectedReciterId)
+    }
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.BundledQuranIndex
+import com.example.data.BundledQuranRepository
 import com.example.data.KhatmFlowNetworkClient
 import com.example.data.PlanPreferencesRepository
 import com.example.data.QuranPageCacheStore
@@ -23,9 +25,11 @@ import com.example.model.DashboardSummary
 import com.example.model.GroupJuzClaim
 import com.example.model.GroupKhatmCircle
 import com.example.model.JuzRoadmapItem
+import com.example.model.MushafPageTint
 import com.example.model.PrayerSlot
 import com.example.model.PrayerTimesCache
 import com.example.model.QuranPageContent
+import com.example.model.ReaderDisplayMode
 import com.example.model.ReadingPlan
 import com.example.model.ResumePausePreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +69,8 @@ data class QuranReaderUiState(
     val selectedPageIndex: Int = 0,
     val loadedPages: Map<Int, QuranPageContent> = emptyMap(),
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isFullBrowser: Boolean = false
 ) {
     val currentMadaniPage: Int
         get() = madaniPages.getOrElse(selectedPageIndex) { madaniPages.firstOrNull() ?: 1 }
@@ -109,7 +114,8 @@ sealed interface KhatmFlowUiState {
 class KhatmFlowViewModel(
     private val repository: PlanPreferencesRepository,
     private val networkClient: KhatmFlowNetworkClient,
-    private val quranCacheStore: QuranPageCacheStore
+    private val quranCacheStore: QuranPageCacheStore,
+    private val bundledQuranRepository: BundledQuranRepository
 ) : ViewModel() {
 
     private val setupDraft = MutableStateFlow(
@@ -132,6 +138,9 @@ class KhatmFlowViewModel(
 
     private val _verifiedMadaniPages = MutableStateFlow<Set<Int>>(emptySet())
     val verifiedMadaniPages: StateFlow<Set<Int>> = _verifiedMadaniPages.asStateFlow()
+
+    private val _quranIndex = MutableStateFlow<BundledQuranIndex?>(null)
+    val quranIndex: StateFlow<BundledQuranIndex?> = _quranIndex.asStateFlow()
 
     private data class DashboardUiOverlay(
         val tab: DashboardTab,
@@ -235,6 +244,15 @@ class KhatmFlowViewModel(
 
     init {
         refreshPrayerTimesIfStale()
+        ensureBundledQuranLoaded()
+    }
+
+    fun ensureBundledQuranLoaded() {
+        if (_quranIndex.value != null) return
+        viewModelScope.launch {
+            runCatching { bundledQuranRepository.getIndex() }
+                .onSuccess { index -> _quranIndex.value = index }
+        }
     }
 
     private fun refreshPrayerTimesIfStale() {
@@ -546,6 +564,43 @@ class KhatmFlowViewModel(
         }
     }
 
+    fun setReaderDisplayMode(mode: ReaderDisplayMode) {
+        val currentSettings = uiState.value.settings
+        if (currentSettings.readerDisplayMode == mode) return
+        val updated = currentSettings.copy(readerDisplayMode = mode)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setMushafZoomScale(scale: Float) {
+        val clamped = scale.coerceIn(1.0f, 2.5f)
+        val currentSettings = uiState.value.settings
+        if (kotlin.math.abs(currentSettings.mushafZoomScale - clamped) < 0.01f) return
+        val updated = currentSettings.copy(mushafZoomScale = clamped)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setMushafPageTint(tint: MushafPageTint) {
+        val currentSettings = uiState.value.settings
+        if (currentSettings.mushafPageTint == tint) return
+        val updated = currentSettings.copy(mushafPageTint = tint)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setSelectedReciterId(reciterId: String) {
+        val currentSettings = uiState.value.settings
+        if (currentSettings.selectedReciterId == reciterId) return
+        val updated = currentSettings.copy(selectedReciterId = reciterId)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
     fun selectCityPreset(preset: CityPreset) {
         val currentSettings = uiState.value.settings
         val updated = currentSettings.copy(
@@ -647,7 +702,7 @@ class KhatmFlowViewModel(
         isRefreshingPrayerTimes.value = false
     }
 
-    // In-Card Quran Preview Drawer
+    // Offline 604-Page Quran Reader & Mushaf Browser
     fun openQuranReader(
         slot: PrayerSlot?,
         displayStartPage: Int,
@@ -668,6 +723,7 @@ class KhatmFlowViewModel(
             "Today's Reading • Pages $safeStart–$safeEnd"
         }
 
+        val initialLoaded = _quranIndex.value?.getPages(madaniPages).orEmpty()
         _quranReaderState.value = QuranReaderUiState(
             title = title,
             targetSlot = slot,
@@ -675,7 +731,9 @@ class KhatmFlowViewModel(
             displayEndPage = safeEnd,
             madaniPages = madaniPages,
             selectedPageIndex = 0,
-            isLoading = true
+            loadedPages = initialLoaded,
+            isLoading = initialLoaded.isEmpty(),
+            isFullBrowser = false
         )
 
         loadPagesForReader(madaniPages, targetIndex = 0)
@@ -683,6 +741,7 @@ class KhatmFlowViewModel(
 
     fun openSurahAlKahf() {
         val pages = (QuranSpotCheckCatalog.SURAH_AL_KAHF_START_PAGE..QuranSpotCheckCatalog.SURAH_AL_KAHF_END_PAGE).toList()
+        val initialLoaded = _quranIndex.value?.getPages(pages).orEmpty()
         _quranReaderState.value = QuranReaderUiState(
             title = "Surah Al-Kahf • Pages 293–304",
             targetSlot = null,
@@ -690,29 +749,66 @@ class KhatmFlowViewModel(
             displayEndPage = QuranSpotCheckCatalog.SURAH_AL_KAHF_END_PAGE,
             madaniPages = pages,
             selectedPageIndex = 0,
-            isLoading = true
+            loadedPages = initialLoaded,
+            isLoading = initialLoaded.isEmpty(),
+            isFullBrowser = true
         )
         loadPagesForReader(pages, targetIndex = 0)
+    }
+
+    fun openFullMushafBrowser(initialPage: Int = 1) {
+        val safePage = initialPage.coerceIn(1, 604)
+        val allPages = (1..604).toList()
+        val windowPages = listOf(safePage - 1, safePage, safePage + 1).filter { it in 1..604 }
+        val initialLoaded = _quranIndex.value?.getPages(windowPages).orEmpty()
+        _quranReaderState.value = QuranReaderUiState(
+            title = "Al-Quran Al-Kareem",
+            targetSlot = null,
+            displayStartPage = 1,
+            displayEndPage = 604,
+            madaniPages = allPages,
+            selectedPageIndex = safePage - 1,
+            loadedPages = initialLoaded,
+            isLoading = !initialLoaded.containsKey(safePage),
+            isFullBrowser = true
+        )
+        loadPagesForReader(windowPages, targetIndex = safePage - 1)
     }
 
     fun openQuranReaderAtPage(displayPage: Int) {
         val state = uiState.value as? KhatmFlowUiState.Dashboard
         val mushafPages = state?.plan?.mushafPages ?: 604
-        val safeStart = displayPage.coerceIn(1, mushafPages)
-        val safeEnd = minOf(safeStart + 9, mushafPages)
-        val madaniPages = (safeStart..safeEnd)
-            .map { PrayerTimesHelper.mapToMadaniPage(it, mushafPages) }
-            .distinct()
-        _quranReaderState.value = QuranReaderUiState(
-            title = "Quran Reader • Pages $safeStart–$safeEnd",
-            targetSlot = null,
-            displayStartPage = safeStart,
-            displayEndPage = safeEnd,
-            madaniPages = madaniPages,
-            selectedPageIndex = 0,
-            isLoading = true
-        )
-        loadPagesForReader(madaniPages, targetIndex = 0)
+        val madaniPage = PrayerTimesHelper.mapToMadaniPage(displayPage.coerceIn(1, mushafPages), mushafPages)
+        openFullMushafBrowser(initialPage = madaniPage)
+    }
+
+    fun jumpReaderToPage(madaniPage: Int) {
+        val safePage = madaniPage.coerceIn(1, 604)
+        val current = _quranReaderState.value ?: run {
+            openFullMushafBrowser(safePage)
+            return
+        }
+        val existingIndex = current.madaniPages.indexOf(safePage)
+        if (existingIndex >= 0) {
+            selectReaderPage(existingIndex)
+        } else {
+            val allPages = (1..604).toList()
+            val windowPages = listOf(safePage - 1, safePage, safePage + 1).filter { it in 1..604 }
+            val loadedWindow = _quranIndex.value?.getPages(windowPages).orEmpty()
+            val merged = current.loadedPages + loadedWindow
+            _quranReaderState.value = current.copy(
+                title = "Al-Quran Al-Kareem",
+                displayStartPage = 1,
+                displayEndPage = 604,
+                madaniPages = allPages,
+                selectedPageIndex = safePage - 1,
+                loadedPages = merged,
+                isLoading = !merged.containsKey(safePage),
+                errorMessage = null,
+                isFullBrowser = true
+            )
+            loadPagesForReader(windowPages, targetIndex = safePage - 1)
+        }
     }
 
     fun markMadaniPageVerified(madaniPage: Int) {
@@ -724,10 +820,25 @@ class KhatmFlowViewModel(
     fun selectReaderPage(index: Int) {
         val current = _quranReaderState.value ?: return
         val safeIndex = index.coerceIn(0, current.madaniPages.lastIndex.coerceAtLeast(0))
-        _quranReaderState.value = current.copy(selectedPageIndex = safeIndex, errorMessage = null)
-        val pageNum = current.madaniPages.getOrNull(safeIndex) ?: return
-        if (!current.loadedPages.containsKey(pageNum)) {
-            loadPagesForReader(listOf(pageNum), targetIndex = safeIndex)
+        val targetPage = current.madaniPages.getOrNull(safeIndex) ?: return
+        val neighborPages = listOf(
+            current.madaniPages.getOrNull(safeIndex - 1),
+            targetPage,
+            current.madaniPages.getOrNull(safeIndex + 1)
+        ).filterNotNull().distinct()
+        val missingPages = neighborPages.filter { !current.loadedPages.containsKey(it) }
+        val instantBundled = _quranIndex.value?.getPages(missingPages).orEmpty()
+        val merged = current.loadedPages + instantBundled
+
+        _quranReaderState.value = current.copy(
+            selectedPageIndex = safeIndex,
+            loadedPages = merged,
+            isLoading = !merged.containsKey(targetPage),
+            errorMessage = null
+        )
+
+        if (missingPages.any { !merged.containsKey(it) }) {
+            loadPagesForReader(missingPages, targetIndex = safeIndex)
         }
     }
 
@@ -739,6 +850,24 @@ class KhatmFlowViewModel(
 
     private fun loadPagesForReader(pagesToLoad: List<Int>, targetIndex: Int) {
         viewModelScope.launch {
+            val index = _quranIndex.value ?: runCatching { bundledQuranRepository.getIndex() }
+                .onSuccess { _quranIndex.value = it }
+                .getOrNull()
+
+            if (index != null) {
+                val bundledPages = index.getPages(pagesToLoad)
+                val latest = _quranReaderState.value ?: return@launch
+                val merged = latest.loadedPages + bundledPages
+                val targetPage = latest.madaniPages.getOrNull(targetIndex) ?: pagesToLoad.first()
+                _quranReaderState.value = latest.copy(
+                    loadedPages = merged,
+                    isLoading = !merged.containsKey(targetPage),
+                    errorMessage = if (merged.containsKey(targetPage)) null else "Unable to load Page $targetPage."
+                )
+                if (merged.containsKey(targetPage)) return@launch
+            }
+
+            // Fallback to local cache / network only if bundled asset ever failed to open
             val cachedMap = quranCacheStore.getCachedPages(pagesToLoad)
             val existing = _quranReaderState.value ?: return@launch
             val mergedInitial = existing.loadedPages + cachedMap
@@ -751,7 +880,6 @@ class KhatmFlowViewModel(
                 errorMessage = null
             )
 
-            // Fetch target page first for snappy display, then warm remaining pages in range
             val orderedToFetch = buildList {
                 if (!mergedInitial.containsKey(targetPage)) add(targetPage)
                 pagesToLoad.forEach { p ->
@@ -773,7 +901,7 @@ class KhatmFlowViewModel(
                     if (pageNum == latestState.currentMadaniPage) {
                         _quranReaderState.value = latestState.copy(
                             isLoading = false,
-                            errorMessage = "Unable to load Page $pageNum offline. Connect once to cache it."
+                            errorMessage = "Unable to load Page $pageNum offline."
                         )
                     }
                     break
@@ -786,7 +914,7 @@ class KhatmFlowViewModel(
     fun finishReadingAndMarkComplete() {
         val reader = _quranReaderState.value ?: return
         val state = uiState.value as? KhatmFlowUiState.Dashboard
-        if (state != null && !state.plan.isPaused) {
+        if (!reader.isFullBrowser && state != null && !state.plan.isPaused) {
             if (reader.targetSlot != null) {
                 if (reader.targetSlot !in state.plan.completedPrayers) {
                     togglePrayer(reader.targetSlot)
@@ -859,7 +987,8 @@ class KhatmFlowViewModel(
             return KhatmFlowViewModel(
                 repository = PlanPreferencesRepository(appContext),
                 networkClient = KhatmFlowNetworkClient(),
-                quranCacheStore = QuranPageCacheStore(appContext)
+                quranCacheStore = QuranPageCacheStore(appContext),
+                bundledQuranRepository = BundledQuranRepository(appContext)
             ) as T
         }
     }

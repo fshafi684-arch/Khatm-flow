@@ -58,6 +58,7 @@ import com.example.domain.DateHelper
 import com.example.domain.PrayerTimesHelper
 import com.example.domain.ReadingCoachHelper
 import com.example.notifications.KhatmNotificationHelper
+import com.example.ui.AudioManagerSheet
 import com.example.ui.DashboardScreen
 import com.example.ui.DashboardTab
 import com.example.ui.GroupAuthGateScreen
@@ -67,6 +68,7 @@ import com.example.ui.KhatmFlowViewModel
 import com.example.ui.LanguageSelectorDialog
 import com.example.ui.LiveGroupKhatmScreen
 import com.example.ui.LocalAppStrings
+import com.example.ui.QuranAudioViewModel
 import com.example.ui.QuranReaderSheet
 import com.example.ui.RoadmapScreen
 import com.example.ui.SettingsDialog
@@ -104,12 +106,19 @@ class MainActivity : ComponentActivity() {
             val viewModel: KhatmFlowViewModel = viewModel(
                 factory = KhatmFlowViewModel.Factory(applicationContext)
             )
+            val audioViewModel: QuranAudioViewModel = viewModel(
+                factory = QuranAudioViewModel.Factory(applicationContext)
+            )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val quranReaderState by viewModel.quranReaderState.collectAsStateWithLifecycle()
+            val quranIndex by viewModel.quranIndex.collectAsStateWithLifecycle()
             val verifiedMadaniPages by viewModel.verifiedMadaniPages.collectAsStateWithLifecycle()
+            val audioPlaybackState by audioViewModel.playbackState.collectAsStateWithLifecycle()
+            val audioDownloadState by audioViewModel.downloadState.collectAsStateWithLifecycle()
             var showResetDialog by remember { mutableStateOf(false) }
             var showSettingsDialog by remember { mutableStateOf(false) }
             var showLanguageDialog by remember { mutableStateOf(false) }
+            var showAudioManagerSheet by remember { mutableStateOf(false) }
             val snackbarHostState = remember { SnackbarHostState() }
             val coroutineScope = rememberCoroutineScope()
             val context = LocalContext.current
@@ -128,6 +137,10 @@ class MainActivity : ComponentActivity() {
                         scope = coroutineScope
                     )
                 }
+            }
+
+            LaunchedEffect(uiState.settings.selectedReciterId) {
+                audioViewModel.syncSelectedReciter(uiState.settings.selectedReciterId)
             }
 
             LaunchedEffect(
@@ -328,6 +341,17 @@ class MainActivity : ComponentActivity() {
                                                 onToggleSingleDaily = viewModel::toggleSingleDailyComplete,
                                                 onOpenQuranReader = viewModel::openQuranReader,
                                                 onOpenSurahAlKahf = viewModel::openSurahAlKahf,
+                                                onOpenOfflineMushaf = {
+                                                    val targetPage = PrayerTimesHelper.mapToMadaniPage(
+                                                        state.plan.currentPage.coerceAtLeast(1),
+                                                        state.plan.mushafPages
+                                                    )
+                                                    viewModel.openFullMushafBrowser(initialPage = targetPage)
+                                                },
+                                                onOpenAudioManager = {
+                                                    viewModel.ensureBundledQuranLoaded()
+                                                    showAudioManagerSheet = true
+                                                },
                                                 onUpdateManualPage = viewModel::updateManualPage,
                                                 onRedistributeMissedPages = viewModel::redistributeMissedPages,
                                                 onExtendTargetDate = viewModel::extendTargetDate,
@@ -561,6 +585,12 @@ class MainActivity : ComponentActivity() {
                             showMessage("Test reminder sent")
                         },
                         onToggleDarkMode = viewModel::setDarkMode,
+                        onSetReaderDisplayMode = viewModel::setReaderDisplayMode,
+                        onSetMushafPageTint = viewModel::setMushafPageTint,
+                        onOpenAudioManager = {
+                            viewModel.ensureBundledQuranLoaded()
+                            showAudioManagerSheet = true
+                        },
                         onSelectLanguage = viewModel::setAppLanguage,
                         onSelectHijriOffset = viewModel::setHijriOffset,
                         onSelectCityPreset = viewModel::selectCityPreset,
@@ -588,14 +618,70 @@ class MainActivity : ComponentActivity() {
                 if (activeReader != null) {
                     QuranReaderSheet(
                         readerState = activeReader,
+                        quranIndex = quranIndex,
+                        readerDisplayMode = uiState.settings.readerDisplayMode,
+                        mushafZoomScale = uiState.settings.mushafZoomScale,
+                        mushafPageTint = uiState.settings.mushafPageTint,
                         showTranslation = uiState.settings.showQuranTranslation,
                         verifiedMadaniPages = verifiedMadaniPages,
+                        playbackState = audioPlaybackState,
+                        downloadState = audioDownloadState,
+                        onSetReaderDisplayMode = viewModel::setReaderDisplayMode,
+                        onSetMushafZoomScale = viewModel::setMushafZoomScale,
+                        onSetMushafPageTint = viewModel::setMushafPageTint,
                         onMarkPageVerified = viewModel::markMadaniPageVerified,
                         onToggleTranslation = viewModel::setShowQuranTranslation,
                         onSelectPageIndex = viewModel::selectReaderPage,
+                        onJumpToMadaniPage = viewModel::jumpReaderToPage,
+                        onPlayOrPauseSurah = audioViewModel::playOrPauseSurah,
+                        onSkipAudioBy = audioViewModel::skipBy,
+                        onSeekAudioTo = audioViewModel::seekTo,
+                        onCycleAudioSpeed = audioViewModel::cycleSpeed,
+                        onToggleAudioRepeat = audioViewModel::toggleRepeat,
+                        onDownloadPageAudio = { surahsOnPage ->
+                            audioViewModel.downloadSurahsBatch(
+                                reciterId = uiState.settings.selectedReciterId,
+                                surahNumbers = surahsOnPage,
+                                label = "Page ${activeReader.currentMadaniPage}",
+                                onComplete = showMessage
+                            )
+                        },
+                        onOpenAudioManager = {
+                            viewModel.ensureBundledQuranLoaded()
+                            showAudioManagerSheet = true
+                        },
                         onRetry = viewModel::retryReaderPage,
                         onFinishAndMarkComplete = viewModel::finishReadingAndMarkComplete,
                         onDismiss = viewModel::closeQuranReader
+                    )
+                }
+
+                if (showAudioManagerSheet) {
+                    AudioManagerSheet(
+                        playbackState = audioPlaybackState,
+                        downloadState = audioDownloadState,
+                        quranIndex = quranIndex,
+                        onSelectReciter = { reciterId ->
+                            viewModel.setSelectedReciterId(reciterId)
+                            audioViewModel.selectReciter(reciterId)
+                        },
+                        onPlayOrPauseSurah = audioViewModel::playOrPauseSurah,
+                        onDownloadSurah = { reciterId, surahNum ->
+                            audioViewModel.downloadSurah(reciterId, surahNum, showMessage)
+                        },
+                        onDownloadJuz = { reciterId, juzNum, surahNums ->
+                            audioViewModel.downloadSurahsBatch(reciterId, surahNums, "Juz $juzNum", showMessage)
+                        },
+                        onDeleteSurah = { reciterId, surahNum ->
+                            audioViewModel.deleteSurah(reciterId, surahNum, showMessage)
+                        },
+                        onDeleteJuz = { reciterId, juzNum, surahNums ->
+                            audioViewModel.deleteSurahs(reciterId, surahNums, "Juz $juzNum", showMessage)
+                        },
+                        onClearReciterDownloads = { reciterId ->
+                            audioViewModel.deleteAllForReciter(reciterId, showMessage)
+                        },
+                        onDismiss = { showAudioManagerSheet = false }
                     )
                 }
 

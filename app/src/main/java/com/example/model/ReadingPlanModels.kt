@@ -67,7 +67,8 @@ data class QuranAyahItem(
     val surahArabicName: String,
     val numberInSurah: Int,
     val arabicText: String,
-    val englishText: String? = null
+    val englishText: String? = null,
+    val juzNumber: Int = 1
 )
 
 data class QuranPageContent(
@@ -152,6 +153,17 @@ data class GroupKhatmCircle(
     val claims: Map<Int, GroupJuzClaim>
 )
 
+enum class ReaderDisplayMode {
+    MUSHAF,
+    AYAH_CARDS
+}
+
+enum class MushafPageTint {
+    PARCHMENT,
+    SEPIA,
+    NIGHT
+}
+
 data class AppSettings(
     val darkModeEnabled: Boolean = false,
     val hijriOffsetDays: Int = 0,
@@ -165,7 +177,11 @@ data class AppSettings(
     val userFirstName: String = "",
     val notificationsEnabled: Boolean = true,
     val jumuahKahfReminderEnabled: Boolean = true,
-    val missedPrayerReminderEnabled: Boolean = true
+    val missedPrayerReminderEnabled: Boolean = true,
+    val readerDisplayMode: ReaderDisplayMode = ReaderDisplayMode.MUSHAF,
+    val mushafZoomScale: Float = 1.0f,
+    val mushafPageTint: MushafPageTint = MushafPageTint.PARCHMENT,
+    val selectedReciterId: String = "alzain"
 )
 
 data class ReadingPlan(

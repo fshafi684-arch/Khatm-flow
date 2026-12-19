@@ -1,0 +1,398 @@
+package com.example.ui
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.example.audio.OfflineAudioDownloadManager
+import com.example.audio.OfflineAudioStorageSnapshot
+import com.example.audio.QuranPlaybackService
+import com.example.audio.QuranReciter
+import com.example.audio.ReciterCatalog
+import com.example.domain.QuranSpotCheckCatalog
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class AudioPlaybackUiState(
+    val selectedReciterId: String = ReciterCatalog.DEFAULT_RECITER_ID,
+    val activeSurahNumber: Int? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val isPlayingOfflineFile: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
+    val repeatSurah: Boolean = false,
+    val errorMessage: String? = null
+) {
+    val activeReciter: QuranReciter
+        get() = ReciterCatalog.findById(selectedReciterId)
+}
+
+class QuranAudioViewModel(
+    private val appContext: Context,
+    val downloadManager: OfflineAudioDownloadManager
+) : ViewModel() {
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
+
+    private val _playbackState = MutableStateFlow(AudioPlaybackUiState())
+    val playbackState: StateFlow<AudioPlaybackUiState> = _playbackState.asStateFlow()
+
+    val downloadState: StateFlow<OfflineAudioStorageSnapshot> = downloadManager.state
+
+    private var pendingAutoPlay: Pair<String, Int>? = null
+    private var currentTrackUrlFallbackAttempted = false
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _playbackState.update { it.copy(isPlaying = isPlaying) }
+        }
+
+        override fun onPlaybackStateChanged(state: Int) {
+            val controller = mediaController
+            _playbackState.update {
+                it.copy(
+                    isBuffering = state == Player.STATE_BUFFERING,
+                    durationMs = controller?.duration?.takeIf { d -> d > 0L } ?: it.durationMs,
+                    errorMessage = if (state == Player.STATE_READY) null else it.errorMessage
+                )
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val current = _playbackState.value
+            val surah = current.activeSurahNumber
+            val reciter = current.activeReciter
+            if (surah != null && !current.isPlayingOfflineFile && !currentTrackUrlFallbackAttempted) {
+                val fallback = reciter.buildFallbackSurahUrl(surah)
+                if (fallback != null) {
+                    currentTrackUrlFallbackAttempted = true
+                    loadAndPlayMediaItem(
+                        uri = Uri.parse(fallback),
+                        reciter = reciter,
+                        surahNumber = surah,
+                        isOffline = false
+                    )
+                    return
+                }
+            }
+            _playbackState.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    errorMessage = if (!isDeviceOnline(appContext)) {
+                        "Offline — download this Surah first to listen without internet."
+                    } else {
+                        "Unable to play recitation right now. Try again or download offline."
+                    }
+                )
+            }
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            downloadManager.refreshIndex()
+        }
+        connectController()
+        viewModelScope.launch {
+            while (true) {
+                val controller = mediaController
+                if (controller != null && _playbackState.value.activeSurahNumber != null) {
+                    val pos = controller.currentPosition.coerceAtLeast(0L)
+                    val dur = controller.duration.takeIf { it > 0L } ?: _playbackState.value.durationMs
+                    if (pos != _playbackState.value.positionMs || dur != _playbackState.value.durationMs) {
+                        _playbackState.update { it.copy(positionMs = pos, durationMs = dur) }
+                    }
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    private fun connectController() {
+        val token = SessionToken(appContext, ComponentName(appContext, QuranPlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                runCatching { future.get() }.onSuccess { controller ->
+                    mediaController = controller
+                    controller.addListener(playerListener)
+                    controller.repeatMode = if (_playbackState.value.repeatSurah) {
+                        Player.REPEAT_MODE_ONE
+                    } else {
+                        Player.REPEAT_MODE_OFF
+                    }
+                    controller.setPlaybackSpeed(_playbackState.value.playbackSpeed)
+                    pendingAutoPlay?.let { (reciterId, surah) ->
+                        pendingAutoPlay = null
+                        playSurah(surah, reciterIdOverride = reciterId)
+                    }
+                }
+            },
+            MoreExecutors.directExecutor()
+        )
+    }
+
+    fun syncSelectedReciter(reciterId: String) {
+        val safeId = ReciterCatalog.findById(reciterId).id
+        if (_playbackState.value.selectedReciterId != safeId) {
+            _playbackState.update { it.copy(selectedReciterId = safeId) }
+        }
+    }
+
+    fun selectReciter(reciterId: String, autoSwitchIfPlaying: Boolean = true) {
+        val reciter = ReciterCatalog.findById(reciterId)
+        val currentSurah = _playbackState.value.activeSurahNumber
+        val wasPlaying = _playbackState.value.isPlaying
+        _playbackState.update { it.copy(selectedReciterId = reciter.id, errorMessage = null) }
+        if (autoSwitchIfPlaying && currentSurah != null && wasPlaying) {
+            playSurah(currentSurah, reciterIdOverride = reciter.id)
+        }
+    }
+
+    fun playOrPauseSurah(surahNumber: Int) {
+        val current = _playbackState.value
+        val controller = mediaController
+        if (current.activeSurahNumber == surahNumber && controller != null && controller.mediaItemCount > 0) {
+            if (controller.isPlaying) {
+                controller.pause()
+            } else {
+                controller.play()
+            }
+        } else {
+            playSurah(surahNumber)
+        }
+    }
+
+    fun playSurah(surahNumber: Int, reciterIdOverride: String? = null) {
+        val safeSurah = surahNumber.coerceIn(1, 114)
+        val reciter = ReciterCatalog.findById(reciterIdOverride ?: _playbackState.value.selectedReciterId)
+        val localFile = downloadManager.getDownloadedFileIfReady(reciter.id, safeSurah)
+
+        if (localFile == null && !isDeviceOnline(appContext)) {
+            _playbackState.update {
+                it.copy(
+                    selectedReciterId = reciter.id,
+                    activeSurahNumber = safeSurah,
+                    isPlaying = false,
+                    isBuffering = false,
+                    isPlayingOfflineFile = false,
+                    errorMessage = "Offline — download Surah $safeSurah for ${reciter.shortName} when online."
+                )
+            }
+            return
+        }
+
+        if (mediaController == null) {
+            pendingAutoPlay = reciter.id to safeSurah
+            _playbackState.update {
+                it.copy(
+                    selectedReciterId = reciter.id,
+                    activeSurahNumber = safeSurah,
+                    isBuffering = true,
+                    errorMessage = null
+                )
+            }
+            return
+        }
+
+        currentTrackUrlFallbackAttempted = false
+        val uri = if (localFile != null) {
+            Uri.fromFile(localFile)
+        } else {
+            Uri.parse(reciter.buildSurahUrl(safeSurah))
+        }
+        loadAndPlayMediaItem(
+            uri = uri,
+            reciter = reciter,
+            surahNumber = safeSurah,
+            isOffline = localFile != null
+        )
+    }
+
+    private fun loadAndPlayMediaItem(
+        uri: Uri,
+        reciter: QuranReciter,
+        surahNumber: Int,
+        isOffline: Boolean
+    ) {
+        val controller = mediaController ?: return
+        val surahInfo = QuranSpotCheckCatalog.surahs.firstOrNull { it.number == surahNumber }
+        val title = surahInfo?.let { "${it.number}. ${it.englishName}" } ?: "Surah $surahNumber"
+
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtist(reciter.displayName)
+                    .setAlbumTitle(if (isOffline) "Offline Quran Audio" else "KhatmFlow Audio")
+                    .build()
+            )
+            .build()
+
+        _playbackState.update {
+            it.copy(
+                selectedReciterId = reciter.id,
+                activeSurahNumber = surahNumber,
+                isPlayingOfflineFile = isOffline,
+                isBuffering = !isOffline,
+                positionMs = 0L,
+                durationMs = 0L,
+                errorMessage = null
+            )
+        }
+        controller.setMediaItem(mediaItem)
+        controller.prepare()
+        controller.play()
+    }
+
+    fun seekTo(positionMs: Long) {
+        mediaController?.seekTo(positionMs.coerceAtLeast(0L))
+        _playbackState.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+    }
+
+    fun skipBy(deltaMs: Long) {
+        val controller = mediaController ?: return
+        val target = (controller.currentPosition + deltaMs).coerceAtLeast(0L)
+        val clamped = if (controller.duration > 0L) target.coerceAtMost(controller.duration) else target
+        controller.seekTo(clamped)
+    }
+
+    fun cycleSpeed() {
+        val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+        val currentIdx = speeds.indexOfFirst { kotlin.math.abs(it - _playbackState.value.playbackSpeed) < 0.01f }
+        val next = speeds[(currentIdx + 1) % speeds.size]
+        mediaController?.setPlaybackSpeed(next)
+        _playbackState.update { it.copy(playbackSpeed = next) }
+    }
+
+    fun toggleRepeat() {
+        val next = !_playbackState.value.repeatSurah
+        mediaController?.repeatMode = if (next) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        _playbackState.update { it.copy(repeatSurah = next) }
+    }
+
+    fun stopPlayback() {
+        mediaController?.stop()
+        mediaController?.clearMediaItems()
+        _playbackState.update {
+            it.copy(
+                activeSurahNumber = null,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = 0L,
+                durationMs = 0L
+            )
+        }
+    }
+
+    fun clearError() {
+        _playbackState.update { it.copy(errorMessage = null) }
+        downloadManager.clearError()
+    }
+
+    fun downloadSurah(
+        reciterId: String,
+        surahNumber: Int,
+        onComplete: (String) -> Unit
+    ) {
+        if (!isDeviceOnline(appContext)) {
+            onComplete("Connect to the internet to download Surah $surahNumber.")
+            return
+        }
+        viewModelScope.launch {
+            downloadManager.downloadSurahs(reciterId, listOf(surahNumber)) { ok, fail ->
+                val reciterName = ReciterCatalog.findById(reciterId).shortName
+                val msg = when {
+                    fail > 0 -> "Failed to download Surah $surahNumber."
+                    ok > 0 -> "Saved Surah $surahNumber ($reciterName) offline"
+                    else -> "Surah $surahNumber already downloaded offline"
+                }
+                onComplete(msg)
+            }
+        }
+    }
+
+    fun downloadSurahsBatch(
+        reciterId: String,
+        surahNumbers: List<Int>,
+        label: String,
+        onComplete: (String) -> Unit
+    ) {
+        if (!isDeviceOnline(appContext)) {
+            onComplete("Connect to the internet to download $label.")
+            return
+        }
+        viewModelScope.launch {
+            downloadManager.downloadSurahs(reciterId, surahNumbers) { ok, fail ->
+                val msg = when {
+                    fail > 0 && ok == 0 -> "Could not download $label."
+                    fail > 0 -> "Downloaded $ok for $label ($fail failed)."
+                    ok > 0 -> "Saved $label offline ($ok Surah${if (ok == 1) "" else "s"})"
+                    else -> "$label is already saved offline"
+                }
+                onComplete(msg)
+            }
+        }
+    }
+
+    fun deleteSurah(reciterId: String, surahNumber: Int, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            downloadManager.deleteSurah(reciterId, surahNumber)
+            onDone("Removed Surah $surahNumber offline audio")
+        }
+    }
+
+    fun deleteSurahs(reciterId: String, surahNumbers: List<Int>, label: String, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            downloadManager.deleteSurahs(reciterId, surahNumbers)
+            onDone("Removed $label offline audio")
+        }
+    }
+
+    fun deleteAllForReciter(reciterId: String, onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            val reciterName = ReciterCatalog.findById(reciterId).shortName
+            downloadManager.deleteAllForReciter(reciterId)
+            onDone("Cleared all offline audio for $reciterName")
+        }
+    }
+
+    override fun onCleared() {
+        mediaController?.removeListener(playerListener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        mediaController = null
+        controllerFuture = null
+        super.onCleared()
+    }
+
+    class Factory(private val context: Context) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            val app = context.applicationContext
+            return QuranAudioViewModel(
+                appContext = app,
+                downloadManager = OfflineAudioDownloadManager(app)
+            ) as T
+        }
+    }
+}

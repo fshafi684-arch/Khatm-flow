@@ -5,7 +5,9 @@ import com.example.model.AppSettings
 import com.example.model.DailySplitMode
 import com.example.model.GroupJuzClaim
 import com.example.model.GroupKhatmCircle
+import com.example.model.MushafPageTint
 import com.example.model.PrayerSlot
+import com.example.model.ReaderDisplayMode
 import com.example.model.ReadingPlan
 import org.json.JSONArray
 import org.json.JSONObject
@@ -89,6 +91,10 @@ object BackupAndGroupHelper {
             put("notificationsEnabled", backup.settings.notificationsEnabled)
             put("jumuahKahfReminderEnabled", backup.settings.jumuahKahfReminderEnabled)
             put("missedPrayerReminderEnabled", backup.settings.missedPrayerReminderEnabled)
+            put("readerDisplayMode", backup.settings.readerDisplayMode.name)
+            put("mushafZoomScale", backup.settings.mushafZoomScale.toDouble())
+            put("mushafPageTint", backup.settings.mushafPageTint.name)
+            put("selectedReciterId", backup.settings.selectedReciterId)
         }
         root.put("settings", settingsJson)
 
@@ -144,7 +150,15 @@ object BackupAndGroupHelper {
             userFirstName = settingsObj?.optString("userFirstName", "")?.take(24) ?: "",
             notificationsEnabled = settingsObj?.optBoolean("notificationsEnabled", true) ?: true,
             jumuahKahfReminderEnabled = settingsObj?.optBoolean("jumuahKahfReminderEnabled", true) ?: true,
-            missedPrayerReminderEnabled = settingsObj?.optBoolean("missedPrayerReminderEnabled", true) ?: true
+            missedPrayerReminderEnabled = settingsObj?.optBoolean("missedPrayerReminderEnabled", true) ?: true,
+            readerDisplayMode = runCatching {
+                ReaderDisplayMode.valueOf(settingsObj?.optString("readerDisplayMode", ReaderDisplayMode.MUSHAF.name) ?: ReaderDisplayMode.MUSHAF.name)
+            }.getOrDefault(ReaderDisplayMode.MUSHAF),
+            mushafZoomScale = (settingsObj?.optDouble("mushafZoomScale", 1.0)?.toFloat() ?: 1.0f).coerceIn(1.0f, 2.5f),
+            mushafPageTint = runCatching {
+                MushafPageTint.valueOf(settingsObj?.optString("mushafPageTint", MushafPageTint.PARCHMENT.name) ?: MushafPageTint.PARCHMENT.name)
+            }.getOrDefault(MushafPageTint.PARCHMENT),
+            selectedReciterId = settingsObj?.optString("selectedReciterId", "alzain")?.ifBlank { "alzain" } ?: "alzain"
         )
 
         val groupObj = root.optJSONObject("groupKhatm")

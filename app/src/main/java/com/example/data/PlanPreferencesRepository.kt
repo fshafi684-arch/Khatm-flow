@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -20,8 +21,10 @@ import com.example.model.CityPreset
 import com.example.model.DailySplitMode
 import com.example.model.GroupJuzClaim
 import com.example.model.GroupKhatmCircle
+import com.example.model.MushafPageTint
 import com.example.model.PrayerSlot
 import com.example.model.PrayerTimesCache
+import com.example.model.ReaderDisplayMode
 import com.example.model.ReadingPlan
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -78,6 +81,10 @@ class PlanPreferencesRepository(private val context: Context) {
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val JUMUAH_KAHF_REMINDER_ENABLED = booleanPreferencesKey("jumuah_kahf_reminder_enabled")
         val MISSED_PRAYER_REMINDER_ENABLED = booleanPreferencesKey("missed_prayer_reminder_enabled")
+        val READER_DISPLAY_MODE = stringPreferencesKey("reader_display_mode")
+        val MUSHAF_ZOOM_SCALE = floatPreferencesKey("mushaf_zoom_scale")
+        val MUSHAF_PAGE_TINT = stringPreferencesKey("mushaf_page_tint")
+        val SELECTED_RECITER_ID = stringPreferencesKey("selected_reciter_id")
     }
 
     val persistedStateFlow: Flow<PersistedPlanState> = context.khatmFlowDataStore.data.map { prefs ->
@@ -85,6 +92,13 @@ class PlanPreferencesRepository(private val context: Context) {
         val cityPreset = runCatching {
             CityPreset.valueOf(prefs[Keys.CITY_PRESET] ?: CityPreset.ADDIS_ABABA.name)
         }.getOrDefault(CityPreset.ADDIS_ABABA)
+
+        val readerMode = runCatching {
+            ReaderDisplayMode.valueOf(prefs[Keys.READER_DISPLAY_MODE] ?: ReaderDisplayMode.MUSHAF.name)
+        }.getOrDefault(ReaderDisplayMode.MUSHAF)
+        val pageTint = runCatching {
+            MushafPageTint.valueOf(prefs[Keys.MUSHAF_PAGE_TINT] ?: MushafPageTint.PARCHMENT.name)
+        }.getOrDefault(MushafPageTint.PARCHMENT)
 
         val settings = AppSettings(
             darkModeEnabled = prefs[Keys.DARK_MODE_ENABLED] ?: false,
@@ -99,7 +113,11 @@ class PlanPreferencesRepository(private val context: Context) {
             userFirstName = prefs[Keys.USER_FIRST_NAME] ?: "",
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
             jumuahKahfReminderEnabled = prefs[Keys.JUMUAH_KAHF_REMINDER_ENABLED] ?: true,
-            missedPrayerReminderEnabled = prefs[Keys.MISSED_PRAYER_REMINDER_ENABLED] ?: true
+            missedPrayerReminderEnabled = prefs[Keys.MISSED_PRAYER_REMINDER_ENABLED] ?: true,
+            readerDisplayMode = readerMode,
+            mushafZoomScale = (prefs[Keys.MUSHAF_ZOOM_SCALE] ?: 1.0f).coerceIn(1.0f, 2.5f),
+            mushafPageTint = pageTint,
+            selectedReciterId = prefs[Keys.SELECTED_RECITER_ID] ?: "alzain"
         )
         val groupKhatm = decodeGroupCircle(prefs[Keys.GROUP_KHATM_JSON])
         val realTodayIso = DateHelper.todayIso()
@@ -250,6 +268,10 @@ class PlanPreferencesRepository(private val context: Context) {
         prefs[Keys.NOTIFICATIONS_ENABLED] = settings.notificationsEnabled
         prefs[Keys.JUMUAH_KAHF_REMINDER_ENABLED] = settings.jumuahKahfReminderEnabled
         prefs[Keys.MISSED_PRAYER_REMINDER_ENABLED] = settings.missedPrayerReminderEnabled
+        prefs[Keys.READER_DISPLAY_MODE] = settings.readerDisplayMode.name
+        prefs[Keys.MUSHAF_ZOOM_SCALE] = settings.mushafZoomScale.coerceIn(1.0f, 2.5f)
+        prefs[Keys.MUSHAF_PAGE_TINT] = settings.mushafPageTint.name
+        prefs[Keys.SELECTED_RECITER_ID] = settings.selectedReciterId
     }
 
     private fun writePlanToPrefs(

@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NightlightRound
 import android.os.Build
@@ -72,8 +74,10 @@ import com.example.domain.PrayerTimesHelper
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.CityPreset
+import com.example.model.MushafPageTint
 import com.example.model.PrayerSlot
 import com.example.model.PrayerTimesCache
+import com.example.model.ReaderDisplayMode
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -93,6 +97,9 @@ fun SettingsDialog(
     onSendTestNotification: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
+    onSetReaderDisplayMode: (ReaderDisplayMode) -> Unit,
+    onSetMushafPageTint: (MushafPageTint) -> Unit,
+    onOpenAudioManager: () -> Unit,
     onSelectHijriOffset: (Int) -> Unit,
     onSelectCityPreset: (CityPreset) -> Unit,
     onFetchManualCity: (String, String) -> Unit,
@@ -412,6 +419,138 @@ fun SettingsDialog(
                         )
                     }
                 }
+
+                // 1.5 Mushaf Reader & Offline Audio Section
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = strings.audioSettingsSectionTitle,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                    }
+
+                    Text(
+                        text = strings.audioReaderDefaultMode,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            ReaderDisplayMode.MUSHAF to strings.readerModeMushaf,
+                            ReaderDisplayMode.AYAH_CARDS to strings.readerModeAyahs
+                        ).forEach { (mode, label) ->
+                            val selected = settings.readerDisplayMode == mode
+                            Surface(
+                                onClick = { onSetReaderDisplayMode(mode) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_reader_mode_${mode.name.lowercase()}"),
+                                shape = MaterialTheme.shapes.small,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = strings.audioReaderDefaultTint,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            MushafPageTint.PARCHMENT to strings.mushafTintParchment,
+                            MushafPageTint.SEPIA to strings.mushafTintSepia,
+                            MushafPageTint.NIGHT to strings.mushafTintNight
+                        ).forEach { (tint, label) ->
+                            val selected = settings.mushafPageTint == tint
+                            Surface(
+                                onClick = { onSetMushafPageTint(tint) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_mushaf_tint_${tint.name.lowercase()}"),
+                                shape = MaterialTheme.shapes.small,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenAudioManager()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_manage_audio_button"),
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.GraphicEq,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.audioManageButton)
+                    }
+                }
+
+                HorizontalDivider()
 
                 // 2. Prayer Times & Location Section
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
