@@ -681,7 +681,12 @@ class PacingCalculatorTest {
         assertEquals("alzain", defaultReciter.id)
         assertTrue(defaultReciter.isFeatured)
         assertTrue(defaultReciter.buildSurahUrl(18).endsWith("018.mp3"))
-        assertTrue(com.example.audio.ReciterCatalog.reciters.size == 4)
+        assertEquals(5, com.example.audio.ReciterCatalog.reciters.size)
+
+        val noreen = com.example.audio.ReciterCatalog.findById("noreen")
+        assertEquals("noreen", noreen.id)
+        assertTrue(noreen.isFeatured)
+        assertTrue(noreen.buildSurahUrl(18).endsWith("noreen-siddiq/r1/018.mp3"))
 
         val backup = com.example.domain.KhatmFlowBackupData(
             plan = PacingCalculator.createDemoPlan("2026-12-16"),
@@ -690,7 +695,12 @@ class PacingCalculatorTest {
                 readerDisplayMode = com.example.model.ReaderDisplayMode.AYAH_CARDS,
                 mushafZoomScale = 1.45f,
                 mushafPageTint = com.example.model.MushafPageTint.NIGHT,
-                selectedReciterId = "alafasy"
+                selectedReciterId = "noreen",
+                tefsirLanguage = com.example.model.TefsirLanguage.AMHARIC,
+                arabicFont = com.example.model.ArabicFontOption.SCHEHERAZADE_NEW,
+                arabicFontSizeSp = 28f,
+                tefsirFontSizeSp = 17f,
+                autoScrollSpeedLevel = 11
             ),
             simulatedDayOffset = 0
         )
@@ -699,6 +709,32 @@ class PacingCalculatorTest {
         assertEquals(com.example.model.ReaderDisplayMode.AYAH_CARDS, restored.settings.readerDisplayMode)
         assertEquals(1.45f, restored.settings.mushafZoomScale, 0.01f)
         assertEquals(com.example.model.MushafPageTint.NIGHT, restored.settings.mushafPageTint)
-        assertEquals("alafasy", restored.settings.selectedReciterId)
+        assertEquals("noreen", restored.settings.selectedReciterId)
+        assertEquals(com.example.model.TefsirLanguage.AMHARIC, restored.settings.tefsirLanguage)
+        assertEquals(com.example.model.ArabicFontOption.SCHEHERAZADE_NEW, restored.settings.arabicFont)
+        assertEquals(28f, restored.settings.arabicFontSizeSp, 0.01f)
+        assertEquals(17f, restored.settings.tefsirFontSizeSp, 0.01f)
+        assertEquals(11, restored.settings.autoScrollSpeedLevel)
+    }
+
+    @Test
+    fun bundledAmharicTefsir_andAudioRangeQueue_workCorrectly() {
+        val assetFile = java.io.File("src/main/assets/${com.example.data.TefsirRepository.AMHARIC_ASSET_NAME}")
+        assertTrue("Expected bundled Amharic Tefsir at ${assetFile.path}", assetFile.exists())
+
+        val amMap = assetFile.inputStream().use { stream ->
+            com.example.data.TefsirRepository.parseCompactGzipMap(stream)
+        }
+        assertEquals(6236, amMap.size)
+        assertTrue(!amMap["1:1"].isNullOrBlank())
+        assertTrue(!amMap["18:1"].isNullOrBlank())
+
+        val queue = com.example.ui.QuranAudioViewModel.buildSurahRangeQueue(
+            startSurah = 1,
+            endSurah = 3,
+            repeatSurahCount = 2,
+            repeatSelectionCount = 2
+        )
+        assertEquals(listOf(1, 1, 2, 2, 3, 3, 1, 1, 2, 2, 3, 3), queue)
     }
 }

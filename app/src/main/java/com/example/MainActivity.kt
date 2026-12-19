@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val quranReaderState by viewModel.quranReaderState.collectAsStateWithLifecycle()
             val quranIndex by viewModel.quranIndex.collectAsStateWithLifecycle()
+            val tefsirState by viewModel.tefsirState.collectAsStateWithLifecycle()
             val verifiedMadaniPages by viewModel.verifiedMadaniPages.collectAsStateWithLifecycle()
             val audioPlaybackState by audioViewModel.playbackState.collectAsStateWithLifecycle()
             val audioDownloadState by audioViewModel.downloadState.collectAsStateWithLifecycle()
@@ -587,6 +588,14 @@ class MainActivity : ComponentActivity() {
                         onToggleDarkMode = viewModel::setDarkMode,
                         onSetReaderDisplayMode = viewModel::setReaderDisplayMode,
                         onSetMushafPageTint = viewModel::setMushafPageTint,
+                        tefsirState = tefsirState,
+                        onSelectTefsirLanguage = { lang ->
+                            viewModel.setTefsirLanguage(lang, showMessage)
+                        },
+                        onDownloadTefsirLanguage = { lang ->
+                            viewModel.downloadTefsirLanguage(lang, showMessage)
+                        },
+                        onSelectArabicFont = viewModel::setArabicFont,
                         onOpenAudioManager = {
                             viewModel.ensureBundledQuranLoaded()
                             showAudioManagerSheet = true
@@ -616,33 +625,61 @@ class MainActivity : ComponentActivity() {
 
                 val activeReader = quranReaderState
                 if (activeReader != null) {
+                    LaunchedEffect(activeReader.currentMadaniPage, uiState.settings.tefsirLanguage) {
+                        viewModel.ensureTefsirLoaded(uiState.settings.tefsirLanguage)
+                    }
                     QuranReaderSheet(
                         readerState = activeReader,
                         quranIndex = quranIndex,
                         readerDisplayMode = uiState.settings.readerDisplayMode,
                         mushafZoomScale = uiState.settings.mushafZoomScale,
                         mushafPageTint = uiState.settings.mushafPageTint,
-                        showTranslation = uiState.settings.showQuranTranslation,
+                        tefsirLanguage = uiState.settings.tefsirLanguage,
+                        tefsirState = tefsirState,
+                        arabicFont = uiState.settings.arabicFont,
+                        arabicFontSizeSp = uiState.settings.arabicFontSizeSp,
+                        tefsirFontSizeSp = uiState.settings.tefsirFontSizeSp,
+                        autoScrollSpeedLevel = uiState.settings.autoScrollSpeedLevel,
                         verifiedMadaniPages = verifiedMadaniPages,
                         playbackState = audioPlaybackState,
                         downloadState = audioDownloadState,
-                        onSetReaderDisplayMode = viewModel::setReaderDisplayMode,
+                        onSetReaderDisplayMode = { mode ->
+                            viewModel.setReaderDisplayMode(mode)
+                            if (mode == com.example.model.ReaderDisplayMode.AYAH_CARDS) {
+                                viewModel.ensureTefsirLoaded(uiState.settings.tefsirLanguage)
+                            }
+                        },
                         onSetMushafZoomScale = viewModel::setMushafZoomScale,
                         onSetMushafPageTint = viewModel::setMushafPageTint,
+                        onSelectTefsirLanguage = { lang ->
+                            viewModel.setTefsirLanguage(lang, showMessage)
+                        },
+                        onDownloadTefsirLanguage = { lang ->
+                            viewModel.downloadTefsirLanguage(lang, showMessage)
+                        },
+                        onSelectArabicFont = viewModel::setArabicFont,
+                        onSetArabicFontSizeSp = viewModel::setArabicFontSizeSp,
+                        onSetTefsirFontSizeSp = viewModel::setTefsirFontSizeSp,
+                        onSetAutoScrollSpeedLevel = viewModel::setAutoScrollSpeedLevel,
                         onMarkPageVerified = viewModel::markMadaniPageVerified,
-                        onToggleTranslation = viewModel::setShowQuranTranslation,
                         onSelectPageIndex = viewModel::selectReaderPage,
                         onJumpToMadaniPage = viewModel::jumpReaderToPage,
                         onPlayOrPauseSurah = audioViewModel::playOrPauseSurah,
-                        onSkipAudioBy = audioViewModel::skipBy,
-                        onSeekAudioTo = audioViewModel::seekTo,
+                        onUpdateAudioRange = audioViewModel::updateAudioRange,
+                        onPlaySurahRange = { startSurah, endSurah, repeatSel, repeatSurah ->
+                            audioViewModel.playSurahRange(
+                                startSurah = startSurah,
+                                endSurah = endSurah,
+                                repeatSelectionCount = repeatSel,
+                                repeatSurahCount = repeatSurah
+                            )
+                        },
                         onCycleAudioSpeed = audioViewModel::cycleSpeed,
-                        onToggleAudioRepeat = audioViewModel::toggleRepeat,
-                        onDownloadPageAudio = { surahsOnPage ->
+                        onDownloadSurahsBatch = { surahs, label ->
                             audioViewModel.downloadSurahsBatch(
                                 reciterId = uiState.settings.selectedReciterId,
-                                surahNumbers = surahsOnPage,
-                                label = "Page ${activeReader.currentMadaniPage}",
+                                surahNumbers = surahs,
+                                label = label,
                                 onComplete = showMessage
                             )
                         },
@@ -650,6 +687,7 @@ class MainActivity : ComponentActivity() {
                             viewModel.ensureBundledQuranLoaded()
                             showAudioManagerSheet = true
                         },
+                        onOpenSettings = { showSettingsDialog = true },
                         onRetry = viewModel::retryReaderPage,
                         onFinishAndMarkComplete = viewModel::finishReadingAndMarkComplete,
                         onDismiss = viewModel::closeQuranReader

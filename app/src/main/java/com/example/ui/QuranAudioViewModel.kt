@@ -37,6 +37,10 @@ data class AudioPlaybackUiState(
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val repeatSurah: Boolean = false,
+    val rangeStartSurah: Int = 1,
+    val rangeEndSurah: Int = 1,
+    val repeatSelectionCount: Int = 1, // 0 = infinite loop
+    val repeatSurahCount: Int = 1,
     val errorMessage: String? = null
 ) {
     val activeReciter: QuranReciter
@@ -62,6 +66,22 @@ class QuranAudioViewModel(
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _playbackState.update { it.copy(isPlaying = isPlaying) }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val tag = mediaItem?.mediaId ?: return
+            val parts = tag.split(":")
+            val surah = parts.getOrNull(1)?.toIntOrNull()
+            val isOffline = parts.getOrNull(2) == "offline"
+            if (surah != null) {
+                _playbackState.update {
+                    it.copy(
+                        activeSurahNumber = surah,
+                        isPlayingOfflineFile = isOffline,
+                        errorMessage = null
+                    )
+                }
+            }
         }
 
         override fun onPlaybackStateChanged(state: Int) {
@@ -226,6 +246,118 @@ class QuranAudioViewModel(
             surahNumber = safeSurah,
             isOffline = localFile != null
         )
+    }
+
+    fun updateAudioRange(
+        startSurah: Int,
+        endSurah: Int,
+        repeatSelectionCount: Int,
+        repeatSurahCount: Int
+    ) {
+        val safeStart = startSurah.coerceIn(1, 114)
+        val safeEnd = endSurah.coerceIn(safeStart, 114)
+        val safeSel = if (repeatSelectionCount == 0) 0 else repeatSelectionCount.coerceIn(1, 10)
+        val safeSurah = repeatSurahCount.coerceIn(1, 10)
+        _playbackState.update {
+            it.copy(
+                rangeStartSurah = safeStart,
+                rangeEndSurah = safeEnd,
+                repeatSelectionCount = safeSel,
+                repeatSurahCount = safeSurah
+            )
+        }
+    }
+
+    fun playSurahRange(
+        startSurah: Int,
+        endSurah: Int,
+        repeatSelectionCount: Int,
+        repeatSurahCount: Int,
+        reciterIdOverride: String? = null
+    ) {
+        val safeStart = startSurah.coerceIn(1, 114)
+        val safeEnd = endSurah.coerceIn(safeStart, 114)
+        val safeSel = if (repeatSelectionCount == 0) 0 else repeatSelectionCount.coerceIn(1, 10)
+        val safeSurahRep = repeatSurahCount.coerceIn(1, 10)
+        val reciter = ReciterCatalog.findById(reciterIdOverride ?: _playbackState.value.selectedReciterId)
+
+        updateAudioRange(safeStart, safeEnd, safeSel, safeSurahRep)
+
+        val online = isDeviceOnline(appContext)
+        val expandedQueue = buildSurahRangeQueue(
+            startSurah = safeStart,
+            endSurah = safeEnd,
+            repeatSurahCount = safeSurahRep,
+            repeatSelectionCount = if (safeSel == 0) 1 else safeSel
+        )
+
+        val mediaItems = expandedQueue.mapNotNull { surahNum ->
+            val localFile = downloadManager.getDownloadedFileIfReady(reciter.id, surahNum)
+            if (localFile == null && !online) {
+                null
+            } else {
+                val uri = if (localFile != null) Uri.fromFile(localFile) else Uri.parse(reciter.buildSurahUrl(surahNum))
+                val surahInfo = QuranSpotCheckCatalog.surahs.firstOrNull { it.number == surahNum }
+                val title = surahInfo?.let { "${it.number}. ${it.englishName}" } ?: "Surah $surahNum"
+                val offlineFlag = if (localFile != null) "offline" else "online"
+                MediaItem.Builder()
+                    .setMediaId("${reciter.id}:$surahNum:$offlineFlag")
+                    .setUri(uri)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(title)
+                            .setArtist(reciter.displayName)
+                            .setAlbumTitle(if (localFile != null) "Offline Quran Audio" else "KhatmFlow Audio")
+                            .build()
+                    )
+                    .build()
+            }
+        }
+
+        if (mediaItems.isEmpty()) {
+            _playbackState.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    errorMessage = "Offline — download Surahs $safeStart–$safeEnd for ${reciter.shortName} first."
+                )
+            }
+            return
+        }
+
+        val controller = mediaController
+        if (controller == null) {
+            pendingAutoPlay = reciter.id to safeStart
+            _playbackState.update {
+                it.copy(
+                    selectedReciterId = reciter.id,
+                    activeSurahNumber = safeStart,
+                    isBuffering = true,
+                    errorMessage = null
+                )
+            }
+            return
+        }
+
+        val firstSurah = mediaItems.first().mediaId.split(":").getOrNull(1)?.toIntOrNull() ?: safeStart
+        val firstOffline = mediaItems.first().mediaId.endsWith(":offline")
+        currentTrackUrlFallbackAttempted = false
+        controller.repeatMode = if (safeSel == 0) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+        controller.setMediaItems(mediaItems, /* resetPosition = */ true)
+        controller.prepare()
+        controller.play()
+
+        _playbackState.update {
+            it.copy(
+                selectedReciterId = reciter.id,
+                activeSurahNumber = firstSurah,
+                isPlayingOfflineFile = firstOffline,
+                isBuffering = !firstOffline,
+                positionMs = 0L,
+                durationMs = 0L,
+                errorMessage = null
+            )
+        }
     }
 
     private fun loadAndPlayMediaItem(
@@ -393,6 +525,33 @@ class QuranAudioViewModel(
                 appContext = app,
                 downloadManager = OfflineAudioDownloadManager(app)
             ) as T
+        }
+    }
+
+    companion object {
+        /**
+         * Expands a Surah range into an ordered queue honoring per-Surah repeat and selection repeat counts.
+         * Capped at 120 items per queue so Media3 stays snappy even for wide ranges.
+         */
+        fun buildSurahRangeQueue(
+            startSurah: Int,
+            endSurah: Int,
+            repeatSurahCount: Int,
+            repeatSelectionCount: Int
+        ): List<Int> {
+            val safeStart = startSurah.coerceIn(1, 114)
+            val safeEnd = endSurah.coerceIn(safeStart, 114)
+            val perSurah = repeatSurahCount.coerceIn(1, 10)
+            val selReps = repeatSelectionCount.coerceIn(1, 10)
+            val out = mutableListOf<Int>()
+            repeat(selReps) {
+                for (s in safeStart..safeEnd) {
+                    repeat(perSurah) {
+                        if (out.size < 120) out.add(s)
+                    }
+                }
+            }
+            return out
         }
     }
 }

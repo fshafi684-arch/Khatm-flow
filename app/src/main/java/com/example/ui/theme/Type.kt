@@ -26,6 +26,28 @@ val AmiriFontFamily = FontFamily(
     Font(R.font.amiri, FontWeight.Bold)
 )
 
+val ScheherazadeNewFontFamily = FontFamily(
+    Font(R.font.scheherazade_new, FontWeight.Normal),
+    Font(R.font.scheherazade_new, FontWeight.Bold)
+)
+
+val NotoNaskhArabicFontFamily = FontFamily(
+    Font(R.font.noto_naskh_arabic, FontWeight.Normal),
+    Font(R.font.noto_naskh_arabic, FontWeight.Bold)
+)
+
+val LateefFontFamily = FontFamily(
+    Font(R.font.lateef, FontWeight.Normal),
+    Font(R.font.lateef, FontWeight.Bold)
+)
+
+fun arabicFontFamilyFor(option: com.example.model.ArabicFontOption): FontFamily = when (option) {
+    com.example.model.ArabicFontOption.AMIRI -> AmiriFontFamily
+    com.example.model.ArabicFontOption.SCHEHERAZADE_NEW -> ScheherazadeNewFontFamily
+    com.example.model.ArabicFontOption.NOTO_NASKH_ARABIC -> NotoNaskhArabicFontFamily
+    com.example.model.ArabicFontOption.LATEEF -> LateefFontFamily
+}
+
 val KhatmFlowTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = PlayfairDisplayFontFamily,

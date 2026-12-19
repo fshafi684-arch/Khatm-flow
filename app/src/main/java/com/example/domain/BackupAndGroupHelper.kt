@@ -5,10 +5,12 @@ import com.example.model.AppSettings
 import com.example.model.DailySplitMode
 import com.example.model.GroupJuzClaim
 import com.example.model.GroupKhatmCircle
+import com.example.model.ArabicFontOption
 import com.example.model.MushafPageTint
 import com.example.model.PrayerSlot
 import com.example.model.ReaderDisplayMode
 import com.example.model.ReadingPlan
+import com.example.model.TefsirLanguage
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -95,6 +97,11 @@ object BackupAndGroupHelper {
             put("mushafZoomScale", backup.settings.mushafZoomScale.toDouble())
             put("mushafPageTint", backup.settings.mushafPageTint.name)
             put("selectedReciterId", backup.settings.selectedReciterId)
+            put("tefsirLanguage", backup.settings.tefsirLanguage.code)
+            put("arabicFont", backup.settings.arabicFont.name)
+            put("arabicFontSizeSp", backup.settings.arabicFontSizeSp.toDouble())
+            put("tefsirFontSizeSp", backup.settings.tefsirFontSizeSp.toDouble())
+            put("autoScrollSpeedLevel", backup.settings.autoScrollSpeedLevel)
         }
         root.put("settings", settingsJson)
 
@@ -158,7 +165,14 @@ object BackupAndGroupHelper {
             mushafPageTint = runCatching {
                 MushafPageTint.valueOf(settingsObj?.optString("mushafPageTint", MushafPageTint.PARCHMENT.name) ?: MushafPageTint.PARCHMENT.name)
             }.getOrDefault(MushafPageTint.PARCHMENT),
-            selectedReciterId = settingsObj?.optString("selectedReciterId", "alzain")?.ifBlank { "alzain" } ?: "alzain"
+            selectedReciterId = settingsObj?.optString("selectedReciterId", "alzain")?.ifBlank { "alzain" } ?: "alzain",
+            tefsirLanguage = TefsirLanguage.fromCode(settingsObj?.optString("tefsirLanguage", "en")),
+            arabicFont = runCatching {
+                ArabicFontOption.valueOf(settingsObj?.optString("arabicFont", ArabicFontOption.AMIRI.name) ?: ArabicFontOption.AMIRI.name)
+            }.getOrDefault(ArabicFontOption.AMIRI),
+            arabicFontSizeSp = (settingsObj?.optDouble("arabicFontSizeSp", 24.0)?.toFloat() ?: 24f).coerceIn(18f, 36f),
+            tefsirFontSizeSp = (settingsObj?.optDouble("tefsirFontSizeSp", 15.0)?.toFloat() ?: 15f).coerceIn(12f, 22f),
+            autoScrollSpeedLevel = (settingsObj?.optInt("autoScrollSpeedLevel", 6) ?: 6).coerceIn(1, 20)
         )
 
         val groupObj = root.optJSONObject("groupKhatm")

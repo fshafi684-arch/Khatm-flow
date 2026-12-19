@@ -1,7 +1,16 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,74 +27,82 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.NavigateBefore
-import androidx.compose.material.icons.automirrored.filled.NavigateNext
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Replay10
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.OfflineAudioStorageSnapshot
 import com.example.audio.ReciterCatalog
 import com.example.data.BundledQuranIndex
+import com.example.data.TefsirStoreState
 import com.example.domain.QuranSpotCheckCatalog
+import com.example.model.ArabicFontOption
 import com.example.model.MushafPageTint
-import com.example.model.QuranAyahItem
 import com.example.model.ReaderDisplayMode
-import com.example.ui.theme.AmiriFontFamily
-import com.example.ui.theme.BrushedGold
-import com.example.ui.theme.LocalKhatmDarkTheme
-import com.example.ui.theme.NightSoftGold
+import com.example.model.TefsirLanguage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
+/**
+ * Monochrome continuous-scroll Quran reader matching the user's reference screenshots:
+ * - Top bar: Back arrow, "1. Al-Fatihah, Juz 1 ▼" jump selector, Contents icon, Display Options icon.
+ * - Body: Continuous vertical LazyColumn with slim "Juz X : Page Y" / "Page Y" page divider banners,
+ *   pinch-to-zoom scaling, and seamless switching between Mushaf mode and Tefsir (Translation) mode.
+ * - Auto Scroll: Smooth hands-free vertical scrolling (levels 1–20), pauses on drag, keeps screen on,
+ *   and transforms the bottom bar into the Auto Scroll control strip.
+ * - Bottom bar: Contents | Auto Scroll | Audio | Done (transforms into Auto Scroll bar when active).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuranReaderSheet(
@@ -94,53 +111,136 @@ fun QuranReaderSheet(
     readerDisplayMode: ReaderDisplayMode,
     mushafZoomScale: Float,
     mushafPageTint: MushafPageTint,
-    showTranslation: Boolean,
+    tefsirLanguage: TefsirLanguage,
+    tefsirState: TefsirStoreState,
+    arabicFont: ArabicFontOption,
+    arabicFontSizeSp: Float,
+    tefsirFontSizeSp: Float,
+    autoScrollSpeedLevel: Int,
     verifiedMadaniPages: Set<Int>,
     playbackState: AudioPlaybackUiState,
     downloadState: OfflineAudioStorageSnapshot,
     onSetReaderDisplayMode: (ReaderDisplayMode) -> Unit,
     onSetMushafZoomScale: (Float) -> Unit,
     onSetMushafPageTint: (MushafPageTint) -> Unit,
+    onSelectTefsirLanguage: (TefsirLanguage) -> Unit,
+    onDownloadTefsirLanguage: (TefsirLanguage) -> Unit,
+    onSelectArabicFont: (ArabicFontOption) -> Unit,
+    onSetArabicFontSizeSp: (Float) -> Unit,
+    onSetTefsirFontSizeSp: (Float) -> Unit,
+    onSetAutoScrollSpeedLevel: (Int) -> Unit,
     onMarkPageVerified: (Int) -> Unit,
-    onToggleTranslation: (Boolean) -> Unit,
     onSelectPageIndex: (Int) -> Unit,
     onJumpToMadaniPage: (Int) -> Unit,
     onPlayOrPauseSurah: (Int) -> Unit,
-    onSkipAudioBy: (Long) -> Unit,
-    onSeekAudioTo: (Long) -> Unit,
+    onUpdateAudioRange: (Int, Int, Int, Int) -> Unit,
+    onPlaySurahRange: (Int, Int, Int, Int) -> Unit,
     onCycleAudioSpeed: () -> Unit,
-    onToggleAudioRepeat: () -> Unit,
-    onDownloadPageAudio: (List<Int>) -> Unit,
+    onDownloadSurahsBatch: (List<Int>, String) -> Unit,
     onOpenAudioManager: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
     onRetry: () -> Unit,
     onFinishAndMarkComplete: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isDark = LocalKhatmDarkTheme.current
-    val currentPageNum = readerState.currentMadaniPage
-    val currentContent = readerState.loadedPages[currentPageNum]
-    val isPageVerified = currentPageNum in verifiedMadaniPages
-    val currentJuz = quranIndex?.juzForPage(currentPageNum)
-        ?: currentContent?.ayahs?.firstOrNull()?.juzNumber
-        ?: 1
-    val surahsOnCurrentPage = remember(currentPageNum, currentContent, quranIndex) {
-        currentContent?.ayahs?.map { it.surahNumber }?.distinct()?.ifEmpty { null }
-            ?: quranIndex?.surahsOnPage(currentPageNum)
-            ?: emptyList()
-    }
-    val primarySurahOnPage = surahsOnCurrentPage.firstOrNull() ?: 1
-    val activeReciter = ReciterCatalog.findById(playbackState.selectedReciterId)
-    val downloadedForReciter = downloadState.downloadedSurahs(activeReciter.id)
-    val pageAudioAllOffline = surahsOnCurrentPage.isNotEmpty() && surahsOnCurrentPage.all { it in downloadedForReciter }
-    val pageAudioDownloading = surahsOnCurrentPage.any { downloadState.activeProgress(activeReciter.id, it) != null }
+    val palette = remember(mushafPageTint) { mushafPaletteForTint(mushafPageTint) }
+    val coroutineScope = rememberCoroutineScope()
+    val view = LocalView.current
 
-    var secondsOnPage by remember(currentPageNum) { mutableIntStateOf(0) }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = readerState.selectedPageIndex.coerceIn(0, readerState.madaniPages.lastIndex.coerceAtLeast(0))
+    )
+
     var showJumpDialog by remember { mutableStateOf(false) }
+    var showDisplayMenu by remember { mutableStateOf(false) }
+    var showAudioSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(currentPageNum, currentContent != null) {
-        if (currentContent != null && currentPageNum !in verifiedMadaniPages) {
+    // Local pinch zoom multiplier layered on top of arabicFontSizeSp
+    var zoomScale by remember { mutableFloatStateOf(mushafZoomScale.coerceIn(0.85f, 2.0f)) }
+    val effectiveArabicSizeSp = (arabicFontSizeSp * zoomScale).coerceIn(16f, 48f)
+
+    // Auto Scroll state
+    var isAutoScrollMode by remember { mutableStateOf(false) }
+    var isAutoScrollPaused by remember { mutableStateOf(false) }
+    var autoScrollElapsedSeconds by remember { mutableIntStateOf(0) }
+    var lastUserDragged by remember { mutableStateOf(false) }
+
+    // Keep screen on only while actively auto-scrolling
+    val keepAwake = isAutoScrollMode && !isAutoScrollPaused
+    DisposableEffect(view, keepAwake) {
+        val prev = view.keepScreenOn
+        if (keepAwake) {
+            view.keepScreenOn = true
+        }
+        onDispose {
+            view.keepScreenOn = prev
+        }
+    }
+
+    // Smooth auto-scroll driver + elapsed timer
+    LaunchedEffect(isAutoScrollMode, isAutoScrollPaused, autoScrollSpeedLevel) {
+        if (!isAutoScrollMode || isAutoScrollPaused) return@LaunchedEffect
+        var tickAccumMs = 0L
+        val frameDelayMs = 16L
+        while (isAutoScrollMode && !isAutoScrollPaused) {
+            val pxPerTick = 0.25f + (autoScrollSpeedLevel.coerceIn(1, 20) * 0.22f)
+            val consumed = listState.scrollBy(pxPerTick)
+            if (consumed == 0f && !listState.canScrollForward) {
+                isAutoScrollPaused = true
+                break
+            }
+            delay(frameDelayMs)
+            tickAccumMs += frameDelayMs
+            if (tickAccumMs >= 1000L) {
+                autoScrollElapsedSeconds += 1
+                tickAccumMs -= 1000L
+            }
+        }
+    }
+
+    // Sync jump changes from ViewModel into LazyColumn
+    LaunchedEffect(readerState.selectedPageIndex, readerState.madaniPages.size) {
+        val targetIdx = readerState.selectedPageIndex.coerceIn(0, readerState.madaniPages.lastIndex.coerceAtLeast(0))
+        val visibleIdx = listState.firstVisibleItemIndex
+        if (kotlin.math.abs(targetIdx - visibleIdx) > 1) {
+            listState.scrollToItem(targetIdx)
+        }
+    }
+
+    // Derive the currently visible Madani page, Juz, and Surah dynamically as user scrolls
+    val visibleListIndex by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex.coerceIn(0, readerState.madaniPages.lastIndex.coerceAtLeast(0))
+        }
+    }
+    val currentPageNum = readerState.madaniPages.getOrElse(visibleListIndex) { readerState.currentMadaniPage }
+    val currentPageContent = readerState.loadedPages[currentPageNum] ?: quranIndex?.getPage(currentPageNum)
+    val currentJuz = quranIndex?.juzForPage(currentPageNum)
+        ?: currentPageContent?.ayahs?.firstOrNull()?.juzNumber
+        ?: 1
+    val primarySurahNumber = currentPageContent?.ayahs?.firstOrNull()?.surahNumber
+        ?: quranIndex?.surahsOnPage(currentPageNum)?.firstOrNull()
+        ?: 1
+    val primarySurahInfo = remember(primarySurahNumber) {
+        QuranSpotCheckCatalog.surahs.firstOrNull { it.number == primarySurahNumber }
+    }
+    val headerTitle = remember(primarySurahNumber, primarySurahInfo, currentJuz, strings.juzWord) {
+        val name = primarySurahInfo?.englishName ?: "Surah $primarySurahNumber"
+        "$primarySurahNumber. $name, ${strings.juzWord} $currentJuz"
+    }
+
+    // Update ViewModel page index & run 20s dwell verification timer for the visible page
+    var secondsOnPage by remember(currentPageNum) { mutableIntStateOf(0) }
+    val isPageVerified = currentPageNum in verifiedMadaniPages
+    LaunchedEffect(visibleListIndex) {
+        if (visibleListIndex != readerState.selectedPageIndex) {
+            onSelectPageIndex(visibleListIndex)
+        }
+    }
+    LaunchedEffect(currentPageNum, currentPageContent != null) {
+        if (currentPageContent != null && currentPageNum !in verifiedMadaniPages) {
             while (secondsOnPage < 20) {
                 delay(1_000L)
                 secondsOnPage += 1
@@ -149,222 +249,209 @@ fun QuranReaderSheet(
         }
     }
 
+    val activeTefsirMap = tefsirState.loadedMaps[tefsirLanguage]
+    val isTefsirDownloading = tefsirLanguage in tefsirState.downloadingLanguages
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = palette.pageBackground,
         dragHandle = null
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.95f)
+                .fillMaxHeight(0.96f)
+                .background(palette.pageBackground)
                 .navigationBarsPadding()
         ) {
-            // Top Header Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Top Reference Monochrome Chrome Bar
+            Surface(
+                color = palette.chromeBackground,
+                contentColor = palette.chromeContent
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MenuBook,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = readerState.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("close_quran_reader_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = strings.actionClose,
+                                tint = palette.chromeContent
+                            )
+                        }
+
+                        // Jump selector title: "1. Al-Fatihah, Juz 1 ▼"
                         Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clickable { showJumpDialog = true }
+                                .padding(horizontal = 6.dp)
+                                .testTag("mushaf_open_jump_button"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                text = "${strings.juzWord} $currentJuz • ${strings.pageSingular} $currentPageNum",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                text = headerTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = palette.chromeContent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.ArrowDropDown,
+                                contentDescription = strings.mushafJumpTitle,
+                                tint = palette.chromeContent,
+                                modifier = Modifier.size(20.dp)
                             )
                             if (isPageVerified) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Verified,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Text(
-                                            text = strings.readerVerifiedBadge,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            } else if (currentContent != null) {
-                                Text(
-                                    text = "• ${(20 - secondsOnPage).coerceAtLeast(1)}s",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.Verified,
+                                    contentDescription = strings.readerVerifiedBadge,
+                                    tint = palette.inkMuted,
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
-                    }
-                }
 
-                IconButton(
-                    onClick = { showJumpDialog = true },
-                    modifier = Modifier.testTag("mushaf_open_jump_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = strings.mushafJumpTitle,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("close_quran_reader_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = strings.actionClose
-                    )
-                }
-            }
-
-            // Mode Toggle (Mushaf / Ayahs) + Tint Chips or Translation Switch
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = readerDisplayMode == ReaderDisplayMode.MUSHAF,
-                    onClick = { onSetReaderDisplayMode(ReaderDisplayMode.MUSHAF) },
-                    label = { Text(strings.readerModeMushaf, maxLines = 1) },
-                    modifier = Modifier.testTag("reader_mode_mushaf_chip"),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                )
-                FilterChip(
-                    selected = readerDisplayMode == ReaderDisplayMode.AYAH_CARDS,
-                    onClick = { onSetReaderDisplayMode(ReaderDisplayMode.AYAH_CARDS) },
-                    label = { Text(strings.readerModeAyahs, maxLines = 1) },
-                    modifier = Modifier.testTag("reader_mode_ayahs_chip"),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                )
-
-                Spacer(modifier = Modifier.width(2.dp))
-
-                if (readerDisplayMode == ReaderDisplayMode.MUSHAF) {
-                    MushafPageTint.entries.forEach { tint ->
-                        val tintLabel = when (tint) {
-                            MushafPageTint.PARCHMENT -> strings.mushafTintParchment
-                            MushafPageTint.SEPIA -> strings.mushafTintSepia
-                            MushafPageTint.NIGHT -> strings.mushafTintNight
-                        }
-                        FilterChip(
-                            selected = mushafPageTint == tint,
-                            onClick = { onSetMushafPageTint(tint) },
-                            label = { Text(tintLabel, maxLines = 1) },
-                            modifier = Modifier.testTag("mushaf_tint_${tint.name.lowercase()}"),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        IconButton(
+                            onClick = { showJumpDialog = true },
+                            modifier = Modifier.testTag("reader_header_contents_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                                contentDescription = strings.readerContentsLabel,
+                                tint = palette.chromeContent
                             )
-                        )
+                        }
+
+                        IconButton(
+                            onClick = { showDisplayMenu = true },
+                            modifier = Modifier.testTag("reader_display_options_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = strings.displayOptionsTitle,
+                                tint = palette.chromeContent
+                            )
+                        }
                     }
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = strings.readerShowTranslation,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                        Switch(
-                            checked = showTranslation,
-                            onCheckedChange = onToggleTranslation,
-                            modifier = Modifier.testTag("reader_translation_switch")
-                        )
-                    }
+                    HorizontalDivider(color = palette.divider)
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Main Reading Surface
+            // Main Continuous Scrolling Surface (Mushaf or Tefsir Mode)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .background(palette.pageBackground)
+                    .pointerInput(Unit) {
+                        // Two-finger pinch zoom adjusts font scale cleanly without blocking vertical scroll.
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pointerCount = event.changes.count { it.pressed }
+                                if (pointerCount >= 2) {
+                                    val zoomChange = event.calculateZoom()
+                                    if (zoomChange != 1f) {
+                                        val updated = (zoomScale * zoomChange).coerceIn(0.85f, 2.0f)
+                                        zoomScale = updated
+                                        onSetMushafZoomScale(updated)
+                                    }
+                                } else if (pointerCount == 1 && isAutoScrollMode && !isAutoScrollPaused) {
+                                    val moved = event.changes.any {
+                                        val dx = it.position.x - it.previousPosition.x
+                                        val dy = it.position.y - it.previousPosition.y
+                                        (dx * dx + dy * dy) > 144f
+                                    }
+                                    if (moved) {
+                                        lastUserDragged = true
+                                        isAutoScrollPaused = true
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
             ) {
                 when {
-                    currentContent != null && readerDisplayMode == ReaderDisplayMode.MUSHAF -> {
-                        MushafPageView(
-                            content = currentContent,
-                            madaniPage = currentPageNum,
-                            juzNumber = currentJuz,
-                            tint = mushafPageTint,
-                            persistedZoom = mushafZoomScale,
-                            canGoPrev = readerState.selectedPageIndex > 0,
-                            canGoNext = readerState.selectedPageIndex < readerState.madaniPages.lastIndex,
-                            onZoomCommitted = onSetMushafZoomScale,
-                            onGoPrevPage = { onSelectPageIndex(readerState.selectedPageIndex - 1) },
-                            onGoNextPage = { onSelectPageIndex(readerState.selectedPageIndex + 1) }
-                        )
-                    }
-
-                    currentContent != null -> {
+                    readerState.madaniPages.isNotEmpty() && (quranIndex != null || readerState.loadedPages.isNotEmpty()) -> {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .testTag("quran_reader_verses_list"),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .testTag("quran_continuous_list"),
+                            contentPadding = PaddingValues(bottom = 24.dp)
                         ) {
-                            items(
-                                items = currentContent.ayahs,
-                                key = { "${it.surahNumber}_${it.numberInSurah}" }
-                            ) { ayah ->
-                                AyahCard(
-                                    ayah = ayah,
-                                    showTranslation = showTranslation,
-                                    goldAccent = if (isDark) NightSoftGold else BrushedGold
-                                )
+                            itemsIndexed(
+                                items = readerState.madaniPages,
+                                key = { _, page -> page }
+                            ) { index, pageNum ->
+                                val pageContent = remember(pageNum, readerState.loadedPages, quranIndex) {
+                                    readerState.loadedPages[pageNum] ?: quranIndex?.getPage(pageNum)
+                                }
+                                if (pageContent != null) {
+                                    val pageJuz = remember(pageNum, quranIndex, pageContent) {
+                                        quranIndex?.juzForPage(pageNum)
+                                            ?: pageContent.ayahs.firstOrNull()?.juzNumber
+                                            ?: 1
+                                    }
+                                    val prevJuz = remember(index, readerState.madaniPages, quranIndex) {
+                                        if (index == 0) -1 else quranIndex?.juzForPage(readerState.madaniPages[index - 1]) ?: -1
+                                    }
+                                    val showJuzInBanner = index == 0 || pageJuz != prevJuz
+
+                                    if (readerDisplayMode == ReaderDisplayMode.MUSHAF) {
+                                        ContinuousMushafPageItem(
+                                            content = pageContent,
+                                            madaniPage = pageNum,
+                                            juzNumber = pageJuz,
+                                            showJuzInBanner = showJuzInBanner,
+                                            palette = palette,
+                                            arabicFont = arabicFont,
+                                            effectiveArabicSizeSp = effectiveArabicSizeSp
+                                        )
+                                    } else {
+                                        ContinuousTefsirPageItem(
+                                            content = pageContent,
+                                            madaniPage = pageNum,
+                                            juzNumber = pageJuz,
+                                            showJuzInBanner = showJuzInBanner,
+                                            palette = palette,
+                                            arabicFont = arabicFont,
+                                            effectiveArabicSizeSp = effectiveArabicSizeSp,
+                                            tefsirLanguage = tefsirLanguage,
+                                            tefsirMap = activeTefsirMap,
+                                            tefsirFontSizeSp = tefsirFontSizeSp,
+                                            isTefsirDownloading = isTefsirDownloading
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(220.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = palette.inkMuted,
+                                            strokeWidth = 2.dp
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -375,12 +462,12 @@ fun QuranReaderSheet(
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                            CircularProgressIndicator(color = palette.inkPrimary)
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
                                 text = "Loading ${strings.pageSingular} $currentPageNum...",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = palette.inkMuted
                             )
                         }
                     }
@@ -396,7 +483,7 @@ fun QuranReaderSheet(
                             Text(
                                 text = readerState.errorMessage ?: "Page unavailable offline.",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = palette.inkMuted,
                                 textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(14.dp))
@@ -411,96 +498,248 @@ fun QuranReaderSheet(
                         }
                     }
                 }
+
+                // Subtle bottom-end status badge (dwell countdown or zoom reset chip when zoomed)
+                if (zoomScale > 1.08f || zoomScale < 0.92f) {
+                    Surface(
+                        onClick = {
+                            zoomScale = 1.0f
+                            onSetMushafZoomScale(1.0f)
+                        },
+                        shape = CircleShape,
+                        color = palette.chromeBackground.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, palette.divider),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(14.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("mushaf_zoom_reset_chip")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        ) {
+                            Text(
+                                text = "${(zoomScale * 100).roundToInt()}% • ${strings.mushafZoomReset}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.chromeContent
+                            )
+                        }
+                    }
+                } else if (!isPageVerified && currentPageContent != null && !isAutoScrollMode) {
+                    Surface(
+                        shape = CircleShape,
+                        color = palette.chromeBackground.copy(alpha = 0.85f),
+                        border = BorderStroke(1.dp, palette.divider),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = "${(20 - secondsOnPage).coerceAtLeast(1)}s",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.inkMuted,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Subtle centered Auto Scroll status pill when paused by user drag
+                if (isAutoScrollMode && lastUserDragged && isAutoScrollPaused) {
+                    Surface(
+                        onClick = {
+                            lastUserDragged = false
+                            isAutoScrollPaused = false
+                        },
+                        shape = CircleShape,
+                        color = palette.chromeBackground.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, palette.divider),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = palette.chromeContent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.autoScrollPausedLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.chromeContent
+                            )
+                        }
+                    }
+                }
             }
 
-            // Compact Integrated Audio Control Dock
-            ReaderAudioDock(
-                surahOnPage = primarySurahOnPage,
-                surahsOnPage = surahsOnCurrentPage,
-                playbackState = playbackState,
-                pageAudioAllOffline = pageAudioAllOffline,
-                pageAudioDownloading = pageAudioDownloading,
-                onPlayOrPauseSurah = onPlayOrPauseSurah,
-                onSkipAudioBy = onSkipAudioBy,
-                onSeekAudioTo = onSeekAudioTo,
-                onCycleSpeed = onCycleAudioSpeed,
-                onToggleRepeat = onToggleAudioRepeat,
-                onDownloadPageAudio = onDownloadPageAudio,
-                onOpenAudioManager = onOpenAudioManager
-            )
+            // Slim Active Audio Mini-Strip (visible only when a Surah is loaded/playing)
+            if (playbackState.activeSurahNumber != null) {
+                val activeSurah = playbackState.activeSurahNumber
+                val sInfo = remember(activeSurah) {
+                    QuranSpotCheckCatalog.surahs.firstOrNull { it.number == activeSurah }
+                }
+                val activeReciter = ReciterCatalog.findById(playbackState.selectedReciterId)
+                val isOfflineReady = activeSurah in downloadState.downloadedSurahs(activeReciter.id)
 
-            // Bottom Prev / Next + Finish / Done CTA
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    color = palette.chromeBackground,
+                    border = BorderStroke(0.5.dp, palette.divider)
                 ) {
-                    if (readerState.madaniPages.size > 1) {
-                        OutlinedButton(
-                            onClick = { onSelectPageIndex(readerState.selectedPageIndex - 1) },
-                            enabled = readerState.selectedPageIndex > 0,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("reader_prev_page_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.NavigateBefore,
-                                contentDescription = strings.mushafPrevPage,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = onFinishAndMarkComplete,
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("finish_mark_complete_button"),
-                        shape = MaterialTheme.shapes.medium,
-                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 12.dp)
+                            .clickable { showAudioSheet = true }
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        val ctaLabel = when {
-                            readerState.isFullBrowser -> strings.readerFinishBrowse
-                            readerState.targetSlot != null -> strings.readerFinishPrayer
-                            else -> strings.readerFinishDaily
-                        }
-                        Text(
-                            text = ctaLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    if (readerState.madaniPages.size > 1) {
-                        OutlinedButton(
-                            onClick = { onSelectPageIndex(readerState.selectedPageIndex + 1) },
-                            enabled = readerState.selectedPageIndex < readerState.madaniPages.lastIndex,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("reader_next_page_button")
+                        IconButton(
+                            onClick = { onPlayOrPauseSurah(activeSurah) },
+                            modifier = Modifier.testTag("reader_mini_audio_toggle")
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.NavigateNext,
-                                contentDescription = strings.mushafNextPage,
-                                modifier = Modifier.size(20.dp)
+                            when {
+                                playbackState.isBuffering -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = palette.chromeContent
+                                    )
+                                }
+                                playbackState.isPlaying -> {
+                                    Icon(
+                                        imageVector = Icons.Filled.Pause,
+                                        contentDescription = "Pause",
+                                        tint = palette.chromeContent
+                                    )
+                                }
+                                else -> {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = "Play",
+                                        tint = palette.chromeContent
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = sInfo?.let { "${it.number}. ${it.englishName}" } ?: "Surah $activeSurah",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = palette.chromeContent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${activeReciter.shortName} • ${if (isOfflineReady || playbackState.isPlayingOfflineFile) strings.audioOfflineReady else strings.audioStreamingOnline}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.inkMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+
+                        if (!isOfflineReady) {
+                            IconButton(
+                                onClick = {
+                                    onDownloadSurahsBatch(listOf(activeSurah), "Surah $activeSurah")
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Download,
+                                    contentDescription = strings.audioDownloadSurah,
+                                    tint = palette.chromeContent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.GraphicEq,
+                                contentDescription = null,
+                                tint = palette.inkMuted,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp)
+                                    .size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            playbackState.errorMessage?.let { err ->
+                Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            HorizontalDivider(color = palette.divider)
+
+            // Bottom 4-Action Reference Bar <-> Auto Scroll Control Bar
+            Surface(
+                color = palette.chromeBackground,
+                contentColor = palette.chromeContent
+            ) {
+                AnimatedContent(
+                    targetState = isAutoScrollMode,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "reader_bottom_bar_mode"
+                ) { autoScrollActive ->
+                    if (autoScrollActive) {
+                        AutoScrollControlBar(
+                            isPaused = isAutoScrollPaused,
+                            elapsedSeconds = autoScrollElapsedSeconds,
+                            speedLevel = autoScrollSpeedLevel,
+                            palette = palette,
+                            onTogglePause = {
+                                lastUserDragged = false
+                                isAutoScrollPaused = !isAutoScrollPaused
+                            },
+                            onScrollToTop = {
+                                coroutineScope.launch { listState.animateScrollToItem(0) }
+                            },
+                            onDecreaseSpeed = {
+                                onSetAutoScrollSpeedLevel((autoScrollSpeedLevel - 1).coerceAtLeast(1))
+                            },
+                            onIncreaseSpeed = {
+                                onSetAutoScrollSpeedLevel((autoScrollSpeedLevel + 1).coerceAtMost(20))
+                            },
+                            onClose = {
+                                isAutoScrollMode = false
+                                isAutoScrollPaused = false
+                                lastUserDragged = false
+                                autoScrollElapsedSeconds = 0
+                            }
+                        )
+                    } else {
+                        ReaderBottomActionBar(
+                            palette = palette,
+                            onContentsClick = { showJumpDialog = true },
+                            onAutoScrollClick = {
+                                isAutoScrollMode = true
+                                isAutoScrollPaused = false
+                                lastUserDragged = false
+                                autoScrollElapsedSeconds = 0
+                            },
+                            onAudioClick = { showAudioSheet = true },
+                            onDoneClick = onFinishAndMarkComplete
+                        )
                     }
                 }
             }
@@ -511,322 +750,242 @@ fun QuranReaderSheet(
         MushafJumpDialog(
             currentMadaniPage = currentPageNum,
             quranIndex = quranIndex,
-            onJumpToPage = onJumpToMadaniPage,
+            onJumpToPage = { page ->
+                val idx = readerState.madaniPages.indexOf(page)
+                if (idx >= 0) {
+                    coroutineScope.launch { listState.scrollToItem(idx) }
+                }
+                onJumpToMadaniPage(page)
+            },
             onDismiss = { showJumpDialog = false }
+        )
+    }
+
+    if (showDisplayMenu) {
+        DisplayOptionsMenuSheet(
+            readerDisplayMode = readerDisplayMode,
+            tefsirLanguage = tefsirLanguage,
+            tefsirState = tefsirState,
+            arabicFont = arabicFont,
+            arabicFontSizeSp = arabicFontSizeSp,
+            tefsirFontSizeSp = tefsirFontSizeSp,
+            mushafPageTint = mushafPageTint,
+            onSetReaderDisplayMode = onSetReaderDisplayMode,
+            onSelectTefsirLanguage = onSelectTefsirLanguage,
+            onDownloadTefsirLanguage = onDownloadTefsirLanguage,
+            onSelectArabicFont = onSelectArabicFont,
+            onSetArabicFontSizeSp = onSetArabicFontSizeSp,
+            onSetTefsirFontSizeSp = onSetTefsirFontSizeSp,
+            onSetMushafPageTint = onSetMushafPageTint,
+            onOpenSettings = onOpenSettings,
+            onDismiss = { showDisplayMenu = false }
+        )
+    }
+
+    if (showAudioSheet) {
+        AudioRangeSheet(
+            currentSurahOnPage = primarySurahNumber,
+            playbackState = playbackState,
+            onUpdateAudioRange = onUpdateAudioRange,
+            onPlaySurahRange = onPlaySurahRange,
+            onCycleSpeed = onCycleAudioSpeed,
+            onDownloadRangeOffline = { surahs ->
+                val label = if (surahs.size == 1) {
+                    "Surah ${surahs.first()}"
+                } else {
+                    "Surahs ${surahs.first()}–${surahs.last()}"
+                }
+                onDownloadSurahsBatch(surahs, label)
+            },
+            onOpenAudioManager = onOpenAudioManager,
+            onDismiss = { showAudioSheet = false }
         )
     }
 }
 
 @Composable
-private fun ReaderAudioDock(
-    surahOnPage: Int,
-    surahsOnPage: List<Int>,
-    playbackState: AudioPlaybackUiState,
-    pageAudioAllOffline: Boolean,
-    pageAudioDownloading: Boolean,
-    onPlayOrPauseSurah: (Int) -> Unit,
-    onSkipAudioBy: (Long) -> Unit,
-    onSeekAudioTo: (Long) -> Unit,
-    onCycleSpeed: () -> Unit,
-    onToggleRepeat: () -> Unit,
-    onDownloadPageAudio: (List<Int>) -> Unit,
-    onOpenAudioManager: () -> Unit
+private fun ReaderBottomActionBar(
+    palette: MushafPalette,
+    onContentsClick: () -> Unit,
+    onAutoScrollClick: () -> Unit,
+    onAudioClick: () -> Unit,
+    onDoneClick: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val targetSurah = playbackState.activeSurahNumber ?: surahOnPage
-    val surahInfo = remember(targetSurah) {
-        QuranSpotCheckCatalog.surahs.firstOrNull { it.number == targetSurah }
-    }
-    val activeReciter = playbackState.activeReciter
-    val isPlayingTarget = playbackState.activeSurahNumber == targetSurah && playbackState.isPlaying
-
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
+        ReaderNavActionItem(
+            icon = Icons.AutoMirrored.Filled.FormatListBulleted,
+            label = strings.readerContentsLabel,
+            tint = palette.chromeContent,
+            onClick = onContentsClick,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(
-                    onClick = { onPlayOrPauseSurah(targetSurah) },
-                    modifier = Modifier.testTag("reader_audio_play_pause_button")
-                ) {
-                    when {
-                        playbackState.isBuffering -> {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        }
-                        isPlayingTarget -> {
-                            Icon(
-                                imageVector = Icons.Filled.Pause,
-                                contentDescription = "Pause recitation",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        else -> {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Play recitation",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = surahInfo?.let { "${it.number}. ${it.englishName}" } ?: "Surah $targetSurah",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Surface(
-                            shape = CircleShape,
-                            color = if (pageAudioAllOffline || playbackState.isPlayingOfflineFile) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            }
-                        ) {
-                            Text(
-                                text = if (pageAudioAllOffline || playbackState.isPlayingOfflineFile) {
-                                    strings.audioOfflineReady
-                                } else {
-                                    strings.audioStreamingOnline
-                                },
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = onOpenAudioManager,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0f),
-                        modifier = Modifier.testTag("reader_open_audio_manager_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.GraphicEq,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = activeReciter.shortName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                IconButton(
-                    onClick = onCycleSpeed,
-                    modifier = Modifier.testTag("reader_audio_speed_button")
-                ) {
-                    Text(
-                        text = "${formatSpeed(playbackState.playbackSpeed)}×",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                IconButton(
-                    onClick = onToggleRepeat,
-                    modifier = Modifier.testTag("reader_audio_repeat_button")
-                ) {
-                    Icon(
-                        imageVector = if (playbackState.repeatSurah) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                        contentDescription = "Repeat Surah",
-                        tint = if (playbackState.repeatSurah) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = { onDownloadPageAudio(surahsOnPage) },
-                    enabled = surahsOnPage.isNotEmpty() && !pageAudioDownloading && !pageAudioAllOffline,
-                    modifier = Modifier.testTag("reader_download_page_audio_button")
-                ) {
-                    when {
-                        pageAudioDownloading -> {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        }
-                        pageAudioAllOffline -> {
-                            Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = strings.audioDownloadedLabel,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        else -> {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = strings.audioDownloadPage,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (playbackState.activeSurahNumber != null && playbackState.durationMs > 0L) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    IconButton(
-                        onClick = { onSkipAudioBy(-15_000L) },
-                        modifier = Modifier.testTag("reader_audio_rewind_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Replay10,
-                            contentDescription = "Rewind",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Text(
-                        text = formatMs(playbackState.positionMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Slider(
-                        value = playbackState.positionMs.toFloat().coerceIn(0f, playbackState.durationMs.toFloat()),
-                        onValueChange = { onSeekAudioTo(it.toLong()) },
-                        valueRange = 0f..playbackState.durationMs.toFloat(),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = formatMs(playbackState.durationMs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    IconButton(
-                        onClick = { onSkipAudioBy(15_000L) },
-                        modifier = Modifier.testTag("reader_audio_forward_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Forward10,
-                            contentDescription = "Forward",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            playbackState.errorMessage?.let { err ->
-                Text(
-                    text = err,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                )
-            }
-        }
+                .weight(1f)
+                .testTag("reader_bottom_contents")
+        )
+        ReaderNavActionItem(
+            icon = Icons.Filled.KeyboardDoubleArrowDown,
+            label = strings.autoScrollLabel,
+            tint = palette.chromeContent,
+            onClick = onAutoScrollClick,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("reader_bottom_auto_scroll")
+        )
+        ReaderNavActionItem(
+            icon = Icons.Filled.PlayArrow,
+            label = strings.audioTabLabel,
+            tint = palette.chromeContent,
+            onClick = onAudioClick,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("reader_bottom_audio")
+        )
+        ReaderNavActionItem(
+            icon = Icons.Filled.Check,
+            label = strings.readerFinishBrowse,
+            tint = palette.chromeContent,
+            onClick = onDoneClick,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("finish_mark_complete_button")
+        )
     }
-}
-
-private fun formatSpeed(speed: Float): String = when {
-    kotlin.math.abs(speed - 0.75f) < 0.01f -> "0.75"
-    kotlin.math.abs(speed - 1.25f) < 0.01f -> "1.25"
-    kotlin.math.abs(speed - 1.5f) < 0.01f -> "1.5"
-    else -> "1"
-}
-
-private fun formatMs(ms: Long): String {
-    val totalSeconds = (ms / 1000L).coerceAtLeast(0L)
-    val mins = totalSeconds / 60L
-    val secs = totalSeconds % 60L
-    return "%d:%02d".format(mins, secs)
 }
 
 @Composable
-private fun AyahCard(
-    ayah: QuranAyahItem,
-    showTranslation: Boolean,
-    goldAccent: androidx.compose.ui.graphics.Color
+private fun ReaderNavActionItem(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    Column(
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun AutoScrollControlBar(
+    isPaused: Boolean,
+    elapsedSeconds: Int,
+    speedLevel: Int,
+    palette: MushafPalette,
+    onTogglePause: () -> Unit,
+    onScrollToTop: () -> Unit,
+    onDecreaseSpeed: () -> Unit,
+    onIncreaseSpeed: () -> Unit,
+    onClose: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val elapsedMinutes = (elapsedSeconds / 60)
+    val elapsedLabel = if (elapsedMinutes >= 1) {
+        "$elapsedMinutes ${strings.autoScrollMinShort} | $speedLevel"
+    } else {
+        "${elapsedSeconds}s | $speedLevel"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        IconButton(
+            onClick = onTogglePause,
+            modifier = Modifier.testTag("auto_scroll_pause_toggle")
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${ayah.surahEnglishName} • ${ayah.surahNumber}:${ayah.numberInSurah}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = ayah.surahArabicName,
-                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = AmiriFontFamily),
-                    color = goldAccent
-                )
-            }
+            Icon(
+                imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                contentDescription = if (isPaused) "Resume Auto Scroll" else "Pause Auto Scroll",
+                tint = palette.chromeContent
+            )
+        }
 
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Text(
-                    text = "${ayah.arabicText} ﴿${ayah.numberInSurah}﴾",
-                    modifier = Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontFamily = AmiriFontFamily,
-                        fontSize = 24.sp,
-                        lineHeight = 42.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Start
-                )
-            }
+        IconButton(
+            onClick = onScrollToTop,
+            modifier = Modifier.testTag("auto_scroll_top_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardDoubleArrowUp,
+                contentDescription = "Scroll to top",
+                tint = palette.chromeContent
+            )
+        }
 
-            if (showTranslation && !ayah.englishText.isNullOrBlank()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                Text(
-                    text = ayah.englishText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        IconButton(
+            onClick = onDecreaseSpeed,
+            enabled = speedLevel > 1,
+            modifier = Modifier.testTag("auto_scroll_slower_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Remove,
+                contentDescription = "Decrease scroll speed",
+                tint = if (speedLevel > 1) palette.chromeContent else palette.inkMuted.copy(alpha = 0.4f)
+            )
+        }
+
+        Text(
+            text = elapsedLabel,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            color = palette.chromeContent,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("auto_scroll_speed_readout")
+        )
+
+        IconButton(
+            onClick = onIncreaseSpeed,
+            enabled = speedLevel < 20,
+            modifier = Modifier.testTag("auto_scroll_faster_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = "Increase scroll speed",
+                tint = if (speedLevel < 20) palette.chromeContent else palette.inkMuted.copy(alpha = 0.4f)
+            )
+        }
+
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.testTag("auto_scroll_close_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = strings.actionClose,
+                tint = palette.chromeContent
+            )
         }
     }
 }

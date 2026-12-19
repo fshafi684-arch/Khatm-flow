@@ -21,11 +21,13 @@ import com.example.model.CityPreset
 import com.example.model.DailySplitMode
 import com.example.model.GroupJuzClaim
 import com.example.model.GroupKhatmCircle
+import com.example.model.ArabicFontOption
 import com.example.model.MushafPageTint
 import com.example.model.PrayerSlot
 import com.example.model.PrayerTimesCache
 import com.example.model.ReaderDisplayMode
 import com.example.model.ReadingPlan
+import com.example.model.TefsirLanguage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -85,6 +87,11 @@ class PlanPreferencesRepository(private val context: Context) {
         val MUSHAF_ZOOM_SCALE = floatPreferencesKey("mushaf_zoom_scale")
         val MUSHAF_PAGE_TINT = stringPreferencesKey("mushaf_page_tint")
         val SELECTED_RECITER_ID = stringPreferencesKey("selected_reciter_id")
+        val TEFSIR_LANGUAGE = stringPreferencesKey("tefsir_language")
+        val ARABIC_FONT = stringPreferencesKey("arabic_font")
+        val ARABIC_FONT_SIZE_SP = floatPreferencesKey("arabic_font_size_sp")
+        val TEFSIR_FONT_SIZE_SP = floatPreferencesKey("tefsir_font_size_sp")
+        val AUTO_SCROLL_SPEED_LEVEL = intPreferencesKey("auto_scroll_speed_level")
     }
 
     val persistedStateFlow: Flow<PersistedPlanState> = context.khatmFlowDataStore.data.map { prefs ->
@@ -117,7 +124,14 @@ class PlanPreferencesRepository(private val context: Context) {
             readerDisplayMode = readerMode,
             mushafZoomScale = (prefs[Keys.MUSHAF_ZOOM_SCALE] ?: 1.0f).coerceIn(1.0f, 2.5f),
             mushafPageTint = pageTint,
-            selectedReciterId = prefs[Keys.SELECTED_RECITER_ID] ?: "alzain"
+            selectedReciterId = prefs[Keys.SELECTED_RECITER_ID] ?: "alzain",
+            tefsirLanguage = TefsirLanguage.fromCode(prefs[Keys.TEFSIR_LANGUAGE]),
+            arabicFont = runCatching {
+                ArabicFontOption.valueOf(prefs[Keys.ARABIC_FONT] ?: ArabicFontOption.AMIRI.name)
+            }.getOrDefault(ArabicFontOption.AMIRI),
+            arabicFontSizeSp = (prefs[Keys.ARABIC_FONT_SIZE_SP] ?: 24f).coerceIn(18f, 36f),
+            tefsirFontSizeSp = (prefs[Keys.TEFSIR_FONT_SIZE_SP] ?: 15f).coerceIn(12f, 22f),
+            autoScrollSpeedLevel = (prefs[Keys.AUTO_SCROLL_SPEED_LEVEL] ?: 6).coerceIn(1, 20)
         )
         val groupKhatm = decodeGroupCircle(prefs[Keys.GROUP_KHATM_JSON])
         val realTodayIso = DateHelper.todayIso()
@@ -272,6 +286,11 @@ class PlanPreferencesRepository(private val context: Context) {
         prefs[Keys.MUSHAF_ZOOM_SCALE] = settings.mushafZoomScale.coerceIn(1.0f, 2.5f)
         prefs[Keys.MUSHAF_PAGE_TINT] = settings.mushafPageTint.name
         prefs[Keys.SELECTED_RECITER_ID] = settings.selectedReciterId
+        prefs[Keys.TEFSIR_LANGUAGE] = settings.tefsirLanguage.code
+        prefs[Keys.ARABIC_FONT] = settings.arabicFont.name
+        prefs[Keys.ARABIC_FONT_SIZE_SP] = settings.arabicFontSizeSp.coerceIn(18f, 36f)
+        prefs[Keys.TEFSIR_FONT_SIZE_SP] = settings.tefsirFontSizeSp.coerceIn(12f, 22f)
+        prefs[Keys.AUTO_SCROLL_SPEED_LEVEL] = settings.autoScrollSpeedLevel.coerceIn(1, 20)
     }
 
     private fun writePlanToPrefs(

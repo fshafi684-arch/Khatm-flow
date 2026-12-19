@@ -164,6 +164,34 @@ enum class MushafPageTint {
     NIGHT
 }
 
+enum class TefsirLanguage(
+    val code: String,
+    val displayName: String,
+    val attribution: String,
+    val isBundledOffline: Boolean
+) {
+    ENGLISH("en", "English", "Saheeh International", isBundledOffline = true),
+    AMHARIC("am", "አማርኛ (Amharic)", "Sadiq & Sani Habib", isBundledOffline = true),
+    OROMIC("om", "Afaan Oromoo", "Ghali Apapur", isBundledOffline = false),
+    ARABIC_MUYASSAR("ar_muyassar", "تفسير الميسر (Arabic)", "King Fahad Complex", isBundledOffline = false);
+
+    companion object {
+        fun fromCode(code: String?): TefsirLanguage {
+            return entries.firstOrNull { it.code == code || it.name == code } ?: ENGLISH
+        }
+    }
+}
+
+enum class ArabicFontOption(
+    val displayName: String,
+    val sampleText: String
+) {
+    AMIRI("Amiri", "بِسْمِ ٱللَّهِ"),
+    SCHEHERAZADE_NEW("Scheherazade New", "بِسْمِ ٱللَّهِ"),
+    NOTO_NASKH_ARABIC("Noto Naskh Arabic", "بِسْمِ ٱللَّهِ"),
+    LATEEF("Lateef", "بِسْمِ ٱللَّهِ")
+}
+
 data class AppSettings(
     val darkModeEnabled: Boolean = false,
     val hijriOffsetDays: Int = 0,
@@ -181,7 +209,12 @@ data class AppSettings(
     val readerDisplayMode: ReaderDisplayMode = ReaderDisplayMode.MUSHAF,
     val mushafZoomScale: Float = 1.0f,
     val mushafPageTint: MushafPageTint = MushafPageTint.PARCHMENT,
-    val selectedReciterId: String = "alzain"
+    val selectedReciterId: String = "alzain",
+    val tefsirLanguage: TefsirLanguage = TefsirLanguage.ENGLISH,
+    val arabicFont: ArabicFontOption = ArabicFontOption.AMIRI,
+    val arabicFontSizeSp: Float = 24f,
+    val tefsirFontSizeSp: Float = 15f,
+    val autoScrollSpeedLevel: Int = 6
 )
 
 data class ReadingPlan(

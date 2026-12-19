@@ -52,6 +52,16 @@ object ReciterCatalog {
             isFeatured = true
         ),
         QuranReciter(
+            id = "noreen",
+            displayName = "Noreen Mohammad Siddiq",
+            shortName = "Noreen Siddiq",
+            arabicName = "نورين محمد صديق",
+            originLabel = "Sudan",
+            styleLabel = "Murattal • Aldori 'an Abi Amr",
+            baseUrl = "https://cdn.mp3quran.net/audio/noreen-siddiq/r1/",
+            isFeatured = true
+        ),
+        QuranReciter(
             id = "alafasy",
             displayName = "Mishary Rashid Alafasy",
             shortName = "Alafasy",

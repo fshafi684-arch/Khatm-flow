@@ -9,6 +9,8 @@ import com.example.data.BundledQuranRepository
 import com.example.data.KhatmFlowNetworkClient
 import com.example.data.PlanPreferencesRepository
 import com.example.data.QuranPageCacheStore
+import com.example.data.TefsirRepository
+import com.example.data.TefsirStoreState
 import com.example.domain.BackupAndGroupHelper
 import com.example.domain.DateHelper
 import com.example.domain.HijriCalendarHelper
@@ -25,6 +27,7 @@ import com.example.model.DashboardSummary
 import com.example.model.GroupJuzClaim
 import com.example.model.GroupKhatmCircle
 import com.example.model.JuzRoadmapItem
+import com.example.model.ArabicFontOption
 import com.example.model.MushafPageTint
 import com.example.model.PrayerSlot
 import com.example.model.PrayerTimesCache
@@ -32,6 +35,7 @@ import com.example.model.QuranPageContent
 import com.example.model.ReaderDisplayMode
 import com.example.model.ReadingPlan
 import com.example.model.ResumePausePreview
+import com.example.model.TefsirLanguage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -115,7 +119,8 @@ class KhatmFlowViewModel(
     private val repository: PlanPreferencesRepository,
     private val networkClient: KhatmFlowNetworkClient,
     private val quranCacheStore: QuranPageCacheStore,
-    private val bundledQuranRepository: BundledQuranRepository
+    private val bundledQuranRepository: BundledQuranRepository,
+    private val tefsirRepository: TefsirRepository
 ) : ViewModel() {
 
     private val setupDraft = MutableStateFlow(
@@ -141,6 +146,8 @@ class KhatmFlowViewModel(
 
     private val _quranIndex = MutableStateFlow<BundledQuranIndex?>(null)
     val quranIndex: StateFlow<BundledQuranIndex?> = _quranIndex.asStateFlow()
+
+    val tefsirState: StateFlow<TefsirStoreState> = tefsirRepository.state
 
     private data class DashboardUiOverlay(
         val tab: DashboardTab,
@@ -245,6 +252,13 @@ class KhatmFlowViewModel(
     init {
         refreshPrayerTimesIfStale()
         ensureBundledQuranLoaded()
+        viewModelScope.launch {
+            tefsirRepository.refreshAvailable()
+            val savedLang = repository.persistedStateFlow.first().settings.tefsirLanguage
+            if (savedLang.isBundledOffline || savedLang in tefsirRepository.state.value.downloadedLanguages) {
+                tefsirRepository.ensureLoaded(savedLang)
+            }
+        }
     }
 
     fun ensureBundledQuranLoaded() {
@@ -252,6 +266,23 @@ class KhatmFlowViewModel(
         viewModelScope.launch {
             runCatching { bundledQuranRepository.getIndex() }
                 .onSuccess { index -> _quranIndex.value = index }
+        }
+    }
+
+    fun ensureTefsirLoaded(language: TefsirLanguage) {
+        viewModelScope.launch {
+            tefsirRepository.ensureLoaded(language)
+        }
+    }
+
+    fun downloadTefsirLanguage(language: TefsirLanguage, onComplete: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = tefsirRepository.downloadLanguage(language)
+            res.onSuccess {
+                onComplete("${language.displayName} saved offline")
+            }.onFailure { err ->
+                onComplete("Failed to download ${language.displayName}: ${err.message ?: "check internet"}")
+            }
         }
     }
 
@@ -596,6 +627,59 @@ class KhatmFlowViewModel(
         val currentSettings = uiState.value.settings
         if (currentSettings.selectedReciterId == reciterId) return
         val updated = currentSettings.copy(selectedReciterId = reciterId)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setTefsirLanguage(language: TefsirLanguage, onFeedback: ((String) -> Unit)? = null) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(tefsirLanguage = language)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+            val res = tefsirRepository.ensureLoaded(language)
+            if (onFeedback != null) {
+                res.onFailure {
+                    onFeedback("Connect online to download ${language.displayName}")
+                }
+            }
+        }
+    }
+
+    fun setArabicFont(font: ArabicFontOption) {
+        val currentSettings = uiState.value.settings
+        if (currentSettings.arabicFont == font) return
+        val updated = currentSettings.copy(arabicFont = font)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setArabicFontSizeSp(sizeSp: Float) {
+        val clamped = sizeSp.coerceIn(18f, 36f)
+        val currentSettings = uiState.value.settings
+        if (kotlin.math.abs(currentSettings.arabicFontSizeSp - clamped) < 0.25f) return
+        val updated = currentSettings.copy(arabicFontSizeSp = clamped)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setTefsirFontSizeSp(sizeSp: Float) {
+        val clamped = sizeSp.coerceIn(12f, 22f)
+        val currentSettings = uiState.value.settings
+        if (kotlin.math.abs(currentSettings.tefsirFontSizeSp - clamped) < 0.25f) return
+        val updated = currentSettings.copy(tefsirFontSizeSp = clamped)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setAutoScrollSpeedLevel(level: Int) {
+        val clamped = level.coerceIn(1, 20)
+        val currentSettings = uiState.value.settings
+        if (currentSettings.autoScrollSpeedLevel == clamped) return
+        val updated = currentSettings.copy(autoScrollSpeedLevel = clamped)
         viewModelScope.launch {
             repository.saveSettings(updated)
         }
@@ -988,7 +1072,8 @@ class KhatmFlowViewModel(
                 repository = PlanPreferencesRepository(appContext),
                 networkClient = KhatmFlowNetworkClient(),
                 quranCacheStore = QuranPageCacheStore(appContext),
-                bundledQuranRepository = BundledQuranRepository(appContext)
+                bundledQuranRepository = BundledQuranRepository(appContext),
+                tefsirRepository = TefsirRepository(appContext)
             ) as T
         }
     }
