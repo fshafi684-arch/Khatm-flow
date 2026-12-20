@@ -747,4 +747,61 @@ class PacingCalculatorTest {
         assertEquals(0L, com.example.ui.clampSeekPositionMs(30_000L, 0L))
         assertEquals(0L, com.example.ui.clampSeekPositionMs(30_000L, -100L))
     }
+
+    @Test
+    fun bundledOfflineReciterAudio_assetsAndResolverWorkCorrectly() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val noreen = com.example.audio.ReciterCatalog.findById("noreen")
+        val alafasy = com.example.audio.ReciterCatalog.findById("alafasy")
+        val alzain = com.example.audio.ReciterCatalog.findById("alzain")
+
+        val expectedSurahs = setOf(1) + (67..114).toSet()
+        assertEquals(expectedSurahs, noreen.bundledOfflineSurahs)
+        assertEquals(expectedSurahs, alafasy.bundledOfflineSurahs)
+        assertTrue(alzain.bundledOfflineSurahs.isEmpty())
+
+        // Verify all 98 bundled .ogg files exist in Android AssetManager and are non-empty
+        for (reciter in listOf(noreen, alafasy)) {
+            for (surah in expectedSurahs) {
+                val assetPath = reciter.bundledAssetPath(surah)!!
+                val bytes = context.assets.open(assetPath).use { it.readBytes() }
+                assertTrue("Expected non-empty asset $assetPath", bytes.size > 4000)
+            }
+        }
+
+        // Source priority: LocalDownload -> BundledAsset -> OnlineStream
+        assertTrue(
+            com.example.audio.ReciterCatalog.resolveAudioSource(noreen, 67, "/data/067.mp3")
+                is com.example.audio.ResolvedAudioSource.LocalDownload
+        )
+        val bundledRes = com.example.audio.ReciterCatalog.resolveAudioSource(noreen, 67, null)
+        assertTrue(bundledRes is com.example.audio.ResolvedAudioSource.BundledAsset)
+        assertEquals("asset:///quran_audio/noreen/067.ogg", (bundledRes as com.example.audio.ResolvedAudioSource.BundledAsset).assetUri)
+        assertTrue(
+            com.example.audio.ReciterCatalog.resolveAudioSource(noreen, 18, null)
+                is com.example.audio.ResolvedAudioSource.OnlineStream
+        )
+        assertTrue(
+            com.example.audio.ReciterCatalog.resolveAudioSource(alzain, 67, null)
+                is com.example.audio.ResolvedAudioSource.OnlineStream
+        )
+
+        // Batch download skips built-in and already-downloaded Surahs
+        val targets = com.example.audio.OfflineAudioDownloadManager.filterDownloadTargets(
+            reciter = alafasy,
+            requestedSurahs = listOf(1, 65, 66, 67, 68, 114),
+            alreadyDownloaded = setOf(65)
+        )
+        assertEquals(listOf(66), targets)
+
+        // Storage snapshot counts built-in Surahs as offline-available without marking them deletable
+        val snapshot = com.example.audio.OfflineAudioStorageSnapshot(
+            downloadedByReciter = mapOf("noreen" to mapOf(18 to 10_000_000L))
+        )
+        assertTrue(snapshot.isOfflineAvailable("noreen", 1))
+        assertTrue(snapshot.isOfflineAvailable("noreen", 18))
+        assertFalse(snapshot.isOfflineAvailable("noreen", 19))
+        assertEquals(50, snapshot.offlineSurahs("noreen").size)
+        assertEquals(setOf(18), snapshot.downloadedSurahs("noreen"))
+    }
 }

@@ -315,6 +315,14 @@ data class KhatmFlowStrings(
             "اليوم" -> "إيقاف مؤقت"
             else -> "Pause"
         }
+
+    val audioBuiltInLabel: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ውስጥ የተካተተ"
+            "Har'a" -> "Keessa jiru"
+            "اليوم" -> "مدمج"
+            else -> "Built-in"
+        }
 }
 
 val EnglishStrings = KhatmFlowStrings(

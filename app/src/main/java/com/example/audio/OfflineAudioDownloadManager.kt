@@ -37,8 +37,20 @@ data class OfflineAudioStorageSnapshot(
         return downloadedByReciter[reciterId]?.containsKey(surahNumber) == true
     }
 
+    fun isBundled(reciterId: String, surahNumber: Int): Boolean {
+        return ReciterCatalog.findById(reciterId).isBundledOffline(surahNumber)
+    }
+
+    fun isOfflineAvailable(reciterId: String, surahNumber: Int): Boolean {
+        return isDownloaded(reciterId, surahNumber) || isBundled(reciterId, surahNumber)
+    }
+
     fun downloadedSurahs(reciterId: String): Set<Int> {
         return downloadedByReciter[reciterId]?.keys ?: emptySet()
+    }
+
+    fun offlineSurahs(reciterId: String): Set<Int> {
+        return downloadedSurahs(reciterId) + ReciterCatalog.findById(reciterId).bundledOfflineSurahs
     }
 
     fun totalBytesForReciter(reciterId: String): Long {
@@ -120,10 +132,11 @@ class OfflineAudioDownloadManager(private val context: Context) {
         onAllFinished: (downloadedCount: Int, failedCount: Int) -> Unit = { _, _ -> }
     ) = withContext(Dispatchers.IO) {
         val reciter = ReciterCatalog.findById(reciterId)
-        val targets = surahNumbers
-            .map { it.coerceIn(1, 114) }
-            .distinct()
-            .filter { getDownloadedFileIfReady(reciter.id, it) == null }
+        val targets = filterDownloadTargets(
+            reciter = reciter,
+            requestedSurahs = surahNumbers,
+            alreadyDownloaded = downloadedSurahsInDisk(reciter.id)
+        )
 
         if (targets.isEmpty()) {
             onAllFinished(0, 0)
@@ -287,7 +300,33 @@ class OfflineAudioDownloadManager(private val context: Context) {
         _state.update { it.copy(lastError = null) }
     }
 
+    private fun downloadedSurahsInDisk(reciterId: String): Set<Int> {
+        val dir = File(rootDir, reciterId)
+        if (!dir.exists() || !dir.isDirectory) return emptySet()
+        return dir.listFiles()?.mapNotNull { file ->
+            if (file.isFile && file.name.endsWith(".mp3") && file.length() > 10_000L) {
+                file.nameWithoutExtension.toIntOrNull()?.takeIf { it in 1..114 }
+            } else {
+                null
+            }
+        }?.toSet() ?: emptySet()
+    }
+
     companion object {
+        /** Excludes already-downloaded and pre-bundled APK Surahs so batch downloads never waste bandwidth. */
+        fun filterDownloadTargets(
+            reciter: QuranReciter,
+            requestedSurahs: List<Int>,
+            alreadyDownloaded: Set<Int>
+        ): List<Int> {
+            return requestedSurahs
+                .map { it.coerceIn(1, 114) }
+                .distinct()
+                .filter { surah ->
+                    surah !in alreadyDownloaded && !reciter.isBundledOffline(surah)
+                }
+        }
+
         fun formatBytes(bytes: Long): String {
             return when {
                 bytes <= 0L -> "0 MB"

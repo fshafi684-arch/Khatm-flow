@@ -87,6 +87,7 @@ fun AudioManagerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val selectedReciter = ReciterCatalog.findById(playbackState.selectedReciterId)
     val downloadedForReciter = downloadState.downloadedSurahs(selectedReciter.id)
+    val offlineForReciter = downloadState.offlineSurahs(selectedReciter.id)
     val bytesForReciter = downloadState.totalBytesForReciter(selectedReciter.id)
 
     var activeTab by remember { mutableIntStateOf(0) } // 0 = Surahs, 1 = Juz
@@ -144,7 +145,7 @@ fun AudioManagerSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${selectedReciter.displayName} • ${downloadedForReciter.size}/114",
+                            text = "${selectedReciter.displayName} • ${offlineForReciter.size}/114",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -170,7 +171,7 @@ fun AudioManagerSheet(
             ) {
                 ReciterCatalog.reciters.forEach { reciter ->
                     val isSelected = reciter.id == selectedReciter.id
-                    val count = downloadState.downloadedSurahs(reciter.id).size
+                    val count = downloadState.offlineSurahs(reciter.id).size
                     val bytes = downloadState.totalBytesForReciter(reciter.id)
                     Surface(
                         onClick = { onSelectReciter(reciter.id) },
@@ -225,8 +226,9 @@ fun AudioManagerSheet(
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1
                             )
+                            val storageSuffix = if (bytes > 0L) " (${OfflineAudioDownloadManager.formatBytes(bytes)})" else if (reciter.bundledOfflineSurahs.isNotEmpty()) " • ${strings.audioBuiltInLabel}" else ""
                             Text(
-                                text = "${reciter.styleLabel} • $count/114 (${OfflineAudioDownloadManager.formatBytes(bytes)})",
+                                text = "${reciter.styleLabel} • $count/114$storageSuffix",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -283,7 +285,7 @@ fun AudioManagerSheet(
                         FilterChip(
                             selected = filterDownloadedOnly,
                             onClick = { filterDownloadedOnly = true },
-                            label = { Text("${strings.audioFilterDownloaded} (${downloadedForReciter.size})") },
+                            label = { Text("${strings.audioFilterDownloaded} (${offlineForReciter.size})") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = MaterialTheme.colorScheme.primary,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary
@@ -293,13 +295,13 @@ fun AudioManagerSheet(
                 }
 
                 val q = searchQuery.trim().lowercase()
-                val filteredSurahs = remember(q, filterDownloadedOnly, downloadedForReciter) {
+                val filteredSurahs = remember(q, filterDownloadedOnly, offlineForReciter) {
                     QuranSpotCheckCatalog.surahs.filter { info ->
                         val matchesQuery = q.isEmpty() ||
                             info.englishName.lowercase().contains(q) ||
                             info.arabicName.contains(q) ||
                             info.number.toString() == q
-                        val matchesFilter = !filterDownloadedOnly || info.number in downloadedForReciter
+                        val matchesFilter = !filterDownloadedOnly || info.number in offlineForReciter
                         matchesQuery && matchesFilter
                     }
                 }
@@ -313,6 +315,8 @@ fun AudioManagerSheet(
                 ) {
                     items(filteredSurahs, key = { it.number }) { surah ->
                         val isDownloaded = surah.number in downloadedForReciter
+                        val isBundled = selectedReciter.isBundledOffline(surah.number)
+                        val isOfflineReady = isDownloaded || isBundled
                         val isActivePlaying = playbackState.activeSurahNumber == surah.number &&
                             playbackState.selectedReciterId == selectedReciter.id &&
                             playbackState.isPlaying
@@ -358,15 +362,15 @@ fun AudioManagerSheet(
                                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = AmiriFontFamily),
                                             color = MaterialTheme.colorScheme.primary
                                         )
-                                        if (isDownloaded) {
+                                        if (isOfflineReady) {
                                             Icon(
                                                 imageVector = Icons.Filled.CheckCircle,
-                                                contentDescription = strings.audioDownloadedLabel,
+                                                contentDescription = if (isBundled && !isDownloaded) strings.audioBuiltInLabel else strings.audioDownloadedLabel,
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Text(
-                                                text = strings.audioOfflineReady,
+                                                text = if (isBundled && !isDownloaded) strings.audioBuiltInLabel else strings.audioOfflineReady,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
@@ -406,6 +410,21 @@ fun AudioManagerSheet(
                                             )
                                         }
                                     }
+                                    isBundled -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("audio_builtin_surah_${surah.number}"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = strings.audioBuiltInLabel,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                     else -> {
                                         IconButton(
                                             onClick = { onDownloadSurah(selectedReciter.id, surah.number) },
@@ -435,7 +454,8 @@ fun AudioManagerSheet(
                         val surahsInJuz = remember(quranIndex, juzNumber) {
                             quranIndex?.surahsInJuz(juzNumber).orEmpty()
                         }
-                        val doneCount = surahsInJuz.count { it in downloadedForReciter }
+                        val doneCount = surahsInJuz.count { it in offlineForReciter }
+                        val hasUserDownload = surahsInJuz.any { it in downloadedForReciter }
                         val allDone = surahsInJuz.isNotEmpty() && doneCount == surahsInJuz.size
                         val isBusy = surahsInJuz.any { downloadState.activeProgress(selectedReciter.id, it) != null }
 
@@ -476,7 +496,7 @@ fun AudioManagerSheet(
                                             strokeWidth = 2.5.dp
                                         )
                                     }
-                                    allDone -> {
+                                    allDone && hasUserDownload -> {
                                         IconButton(
                                             onClick = { onDeleteJuz(selectedReciter.id, juzNumber, surahsInJuz) },
                                             modifier = Modifier.testTag("audio_delete_juz_$juzNumber")
@@ -485,6 +505,28 @@ fun AudioManagerSheet(
                                                 imageVector = Icons.Filled.DeleteOutline,
                                                 contentDescription = "Remove Juz $juzNumber",
                                                 tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                    allDone -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier
+                                                .padding(horizontal = 8.dp)
+                                                .testTag("audio_builtin_juz_$juzNumber")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = strings.audioBuiltInLabel,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = strings.audioBuiltInLabel,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1
                                             )
                                         }
                                     }

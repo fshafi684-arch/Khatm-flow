@@ -17,6 +17,7 @@ import com.example.audio.OfflineAudioStorageSnapshot
 import com.example.audio.QuranPlaybackService
 import com.example.audio.QuranReciter
 import com.example.audio.ReciterCatalog
+import com.example.audio.ResolvedAudioSource
 import com.example.domain.QuranSpotCheckCatalog
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
@@ -72,7 +73,7 @@ class QuranAudioViewModel(
             val tag = mediaItem?.mediaId ?: return
             val parts = tag.split(":")
             val surah = parts.getOrNull(1)?.toIntOrNull()
-            val isOffline = parts.getOrNull(2) == "offline"
+            val isOffline = parts.getOrNull(2).let { it == "offline" || it == "bundled" }
             if (surah != null) {
                 _playbackState.update {
                     it.copy(
@@ -217,8 +218,9 @@ class QuranAudioViewModel(
         val safeSurah = surahNumber.coerceIn(1, 114)
         val reciter = ReciterCatalog.findById(reciterIdOverride ?: _playbackState.value.selectedReciterId)
         val localFile = downloadManager.getDownloadedFileIfReady(reciter.id, safeSurah)
+        val resolved = ReciterCatalog.resolveAudioSource(reciter, safeSurah, localFile?.absolutePath)
 
-        if (localFile == null && !isDeviceOnline(appContext)) {
+        if (resolved is ResolvedAudioSource.OnlineStream && !isDeviceOnline(appContext)) {
             _playbackState.update {
                 it.copy(
                     selectedReciterId = reciter.id,
@@ -247,16 +249,32 @@ class QuranAudioViewModel(
         }
 
         currentTrackUrlFallbackAttempted = false
-        val uri = if (localFile != null) {
-            Uri.fromFile(localFile)
-        } else {
-            Uri.parse(reciter.buildSurahUrl(safeSurah))
+        val uri: Uri
+        val isOffline: Boolean
+        val offlineFlag: String
+        when (resolved) {
+            is ResolvedAudioSource.LocalDownload -> {
+                uri = Uri.fromFile(java.io.File(resolved.absolutePath))
+                isOffline = true
+                offlineFlag = "offline"
+            }
+            is ResolvedAudioSource.BundledAsset -> {
+                uri = Uri.parse(resolved.assetUri)
+                isOffline = true
+                offlineFlag = "bundled"
+            }
+            is ResolvedAudioSource.OnlineStream -> {
+                uri = Uri.parse(resolved.url)
+                isOffline = false
+                offlineFlag = "online"
+            }
         }
         loadAndPlayMediaItem(
             uri = uri,
             reciter = reciter,
             surahNumber = safeSurah,
-            isOffline = localFile != null
+            isOffline = isOffline,
+            offlineFlag = offlineFlag
         )
     }
 
@@ -305,13 +323,32 @@ class QuranAudioViewModel(
 
         val mediaItems = expandedQueue.mapNotNull { surahNum ->
             val localFile = downloadManager.getDownloadedFileIfReady(reciter.id, surahNum)
-            if (localFile == null && !online) {
+            val resolved = ReciterCatalog.resolveAudioSource(reciter, surahNum, localFile?.absolutePath)
+            if (resolved is ResolvedAudioSource.OnlineStream && !online) {
                 null
             } else {
-                val uri = if (localFile != null) Uri.fromFile(localFile) else Uri.parse(reciter.buildSurahUrl(surahNum))
+                val uri: Uri
+                val offlineFlag: String
+                val albumLabel: String
+                when (resolved) {
+                    is ResolvedAudioSource.LocalDownload -> {
+                        uri = Uri.fromFile(java.io.File(resolved.absolutePath))
+                        offlineFlag = "offline"
+                        albumLabel = "Offline Quran Audio"
+                    }
+                    is ResolvedAudioSource.BundledAsset -> {
+                        uri = Uri.parse(resolved.assetUri)
+                        offlineFlag = "bundled"
+                        albumLabel = "Built-in Offline Quran Audio"
+                    }
+                    is ResolvedAudioSource.OnlineStream -> {
+                        uri = Uri.parse(resolved.url)
+                        offlineFlag = "online"
+                        albumLabel = "KhatmFlow Audio"
+                    }
+                }
                 val surahInfo = QuranSpotCheckCatalog.surahs.firstOrNull { it.number == surahNum }
                 val title = surahInfo?.let { "${it.number}. ${it.englishName}" } ?: "Surah $surahNum"
-                val offlineFlag = if (localFile != null) "offline" else "online"
                 MediaItem.Builder()
                     .setMediaId("${reciter.id}:$surahNum:$offlineFlag")
                     .setUri(uri)
@@ -319,7 +356,7 @@ class QuranAudioViewModel(
                         MediaMetadata.Builder()
                             .setTitle(title)
                             .setArtist(reciter.displayName)
-                            .setAlbumTitle(if (localFile != null) "Offline Quran Audio" else "KhatmFlow Audio")
+                            .setAlbumTitle(albumLabel)
                             .build()
                     )
                     .build()
@@ -355,7 +392,7 @@ class QuranAudioViewModel(
         }
 
         val firstSurah = mediaItems.first().mediaId.split(":").getOrNull(1)?.toIntOrNull() ?: safeStart
-        val firstOffline = mediaItems.first().mediaId.endsWith(":offline")
+        val firstOffline = mediaItems.first().mediaId.let { it.endsWith(":offline") || it.endsWith(":bundled") }
         currentTrackUrlFallbackAttempted = false
         controller.repeatMode = if (safeSel == 0) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
         controller.setMediaItems(mediaItems, /* resetPosition = */ true)
@@ -379,19 +416,27 @@ class QuranAudioViewModel(
         uri: Uri,
         reciter: QuranReciter,
         surahNumber: Int,
-        isOffline: Boolean
+        isOffline: Boolean,
+        offlineFlag: String = if (isOffline) "offline" else "online"
     ) {
         val controller = mediaController ?: return
         val surahInfo = QuranSpotCheckCatalog.surahs.firstOrNull { it.number == surahNumber }
         val title = surahInfo?.let { "${it.number}. ${it.englishName}" } ?: "Surah $surahNumber"
 
         val mediaItem = MediaItem.Builder()
+            .setMediaId("${reciter.id}:$surahNumber:$offlineFlag")
             .setUri(uri)
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title)
                     .setArtist(reciter.displayName)
-                    .setAlbumTitle(if (isOffline) "Offline Quran Audio" else "KhatmFlow Audio")
+                    .setAlbumTitle(
+                        when (offlineFlag) {
+                            "bundled" -> "Built-in Offline Quran Audio"
+                            "offline" -> "Offline Quran Audio"
+                            else -> "KhatmFlow Audio"
+                        }
+                    )
                     .build()
             )
             .build()
@@ -464,16 +509,20 @@ class QuranAudioViewModel(
         surahNumber: Int,
         onComplete: (String) -> Unit
     ) {
+        val reciter = ReciterCatalog.findById(reciterId)
+        if (reciter.isBundledOffline(surahNumber)) {
+            onComplete("Surah $surahNumber (${reciter.shortName}) is already built in offline")
+            return
+        }
         if (!isDeviceOnline(appContext)) {
             onComplete("Connect to the internet to download Surah $surahNumber.")
             return
         }
         viewModelScope.launch {
             downloadManager.downloadSurahs(reciterId, listOf(surahNumber)) { ok, fail ->
-                val reciterName = ReciterCatalog.findById(reciterId).shortName
                 val msg = when {
                     fail > 0 -> "Failed to download Surah $surahNumber."
-                    ok > 0 -> "Saved Surah $surahNumber ($reciterName) offline"
+                    ok > 0 -> "Saved Surah $surahNumber (${reciter.shortName}) offline"
                     else -> "Surah $surahNumber already downloaded offline"
                 }
                 onComplete(msg)
@@ -487,12 +536,22 @@ class QuranAudioViewModel(
         label: String,
         onComplete: (String) -> Unit
     ) {
+        val reciter = ReciterCatalog.findById(reciterId)
+        val targets = OfflineAudioDownloadManager.filterDownloadTargets(
+            reciter = reciter,
+            requestedSurahs = surahNumbers,
+            alreadyDownloaded = downloadState.value.downloadedSurahs(reciter.id)
+        )
+        if (targets.isEmpty()) {
+            onComplete("$label is already available offline")
+            return
+        }
         if (!isDeviceOnline(appContext)) {
             onComplete("Connect to the internet to download $label.")
             return
         }
         viewModelScope.launch {
-            downloadManager.downloadSurahs(reciterId, surahNumbers) { ok, fail ->
+            downloadManager.downloadSurahs(reciterId, targets) { ok, fail ->
                 val msg = when {
                     fail > 0 && ok == 0 -> "Could not download $label."
                     fail > 0 -> "Downloaded $ok for $label ($fail failed)."
@@ -505,6 +564,11 @@ class QuranAudioViewModel(
     }
 
     fun deleteSurah(reciterId: String, surahNumber: Int, onDone: (String) -> Unit) {
+        val reciter = ReciterCatalog.findById(reciterId)
+        if (reciter.isBundledOffline(surahNumber) && !downloadState.value.isDownloaded(reciterId, surahNumber)) {
+            onDone("Built-in offline audio cannot be removed")
+            return
+        }
         viewModelScope.launch {
             downloadManager.deleteSurah(reciterId, surahNumber)
             onDone("Removed Surah $surahNumber offline audio")
@@ -512,9 +576,14 @@ class QuranAudioViewModel(
     }
 
     fun deleteSurahs(reciterId: String, surahNumbers: List<Int>, label: String, onDone: (String) -> Unit) {
+        val removable = surahNumbers.filter { downloadState.value.isDownloaded(reciterId, it) }
+        if (removable.isEmpty()) {
+            onDone("Built-in offline audio cannot be removed")
+            return
+        }
         viewModelScope.launch {
-            downloadManager.deleteSurahs(reciterId, surahNumbers)
-            onDone("Removed $label offline audio")
+            downloadManager.deleteSurahs(reciterId, removable)
+            onDone("Removed $label offline downloads")
         }
     }
 
@@ -522,7 +591,7 @@ class QuranAudioViewModel(
         viewModelScope.launch {
             val reciterName = ReciterCatalog.findById(reciterId).shortName
             downloadManager.deleteAllForReciter(reciterId)
-            onDone("Cleared all offline audio for $reciterName")
+            onDone("Cleared downloaded offline audio for $reciterName")
         }
     }
 

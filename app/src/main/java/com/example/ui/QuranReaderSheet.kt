@@ -599,7 +599,7 @@ fun QuranReaderSheet(
                 val activeSurah = playbackState.activeSurahNumber
                 if (activeSurah != null) {
                     val activeReciter = ReciterCatalog.findById(playbackState.selectedReciterId)
-                    val isOfflineReady = activeSurah in downloadState.downloadedSurahs(activeReciter.id)
+                    val isOfflineReady = downloadState.isOfflineAvailable(activeReciter.id, activeSurah)
                     ReaderAudioScrubBar(
                         activeSurah = activeSurah,
                         reciterShortName = activeReciter.shortName,
