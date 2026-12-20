@@ -282,6 +282,39 @@ data class KhatmFlowStrings(
 
     fun readActionLabel(startPage: Int, endPage: Int): String =
         if (startPage == endPage) "$readPagePrefix $startPage" else "$readPagesPrefix $startPage–$endPage"
+
+    // Kept out of the primary constructor to stay below the JVM's 255-parameter method signature limit.
+    val audioRewind10s: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "10 ሰከንድ ወደ ኋላ"
+            "Har'a" -> "Sekondii 10 duubatti"
+            "اليوم" -> "ترجيع ١٠ ثوانٍ"
+            else -> "Rewind 10 seconds"
+        }
+
+    val audioForward10s: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "10 ሰከንድ ወደ ፊት"
+            "Har'a" -> "Sekondii 10 fuulduratti"
+            "اليوم" -> "تقديم ١٠ ثوانٍ"
+            else -> "Forward 10 seconds"
+        }
+
+    val audioStopClose: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ኦዲዮውን አቁም"
+            "Har'a" -> "Sagalee dhaabi"
+            "اليوم" -> "إيقاف الصوت"
+            else -> "Stop audio"
+        }
+
+    val audioPauseLabel: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "አቁም"
+            "Har'a" -> "Dhaabi"
+            "اليوم" -> "إيقاف مؤقت"
+            else -> "Pause"
+        }
 }
 
 val EnglishStrings = KhatmFlowStrings(

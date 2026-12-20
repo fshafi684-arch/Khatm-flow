@@ -1,8 +1,11 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -38,13 +41,14 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,6 +59,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -65,6 +71,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -133,6 +140,9 @@ fun QuranReaderSheet(
     onSelectPageIndex: (Int) -> Unit,
     onJumpToMadaniPage: (Int) -> Unit,
     onPlayOrPauseSurah: (Int) -> Unit,
+    onSeekAudioTo: (Long) -> Unit,
+    onSkipAudioBy: (Long) -> Unit,
+    onStopAudio: () -> Unit,
     onUpdateAudioRange: (Int, Int, Int, Int) -> Unit,
     onPlaySurahRange: (Int, Int, Int, Int) -> Unit,
     onCycleAudioSpeed: () -> Unit,
@@ -580,97 +590,31 @@ fun QuranReaderSheet(
                 }
             }
 
-            // Slim Active Audio Mini-Strip (visible only when a Surah is loaded/playing)
-            if (playbackState.activeSurahNumber != null) {
+            // Two-row Monochrome Audio Scrub Bar (visible when a Surah is loaded/playing)
+            AnimatedVisibility(
+                visible = playbackState.activeSurahNumber != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
                 val activeSurah = playbackState.activeSurahNumber
-                val sInfo = remember(activeSurah) {
-                    QuranSpotCheckCatalog.surahs.firstOrNull { it.number == activeSurah }
-                }
-                val activeReciter = ReciterCatalog.findById(playbackState.selectedReciterId)
-                val isOfflineReady = activeSurah in downloadState.downloadedSurahs(activeReciter.id)
-
-                Surface(
-                    color = palette.chromeBackground,
-                    border = BorderStroke(0.5.dp, palette.divider)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable { showAudioSheet = true }
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = { onPlayOrPauseSurah(activeSurah) },
-                            modifier = Modifier.testTag("reader_mini_audio_toggle")
-                        ) {
-                            when {
-                                playbackState.isBuffering -> {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = palette.chromeContent
-                                    )
-                                }
-                                playbackState.isPlaying -> {
-                                    Icon(
-                                        imageVector = Icons.Filled.Pause,
-                                        contentDescription = "Pause",
-                                        tint = palette.chromeContent
-                                    )
-                                }
-                                else -> {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = "Play",
-                                        tint = palette.chromeContent
-                                    )
-                                }
-                            }
-                        }
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = sInfo?.let { "${it.number}. ${it.englishName}" } ?: "Surah $activeSurah",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = palette.chromeContent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${activeReciter.shortName} • ${if (isOfflineReady || playbackState.isPlayingOfflineFile) strings.audioOfflineReady else strings.audioStreamingOnline}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.inkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (!isOfflineReady) {
-                            IconButton(
-                                onClick = {
-                                    onDownloadSurahsBatch(listOf(activeSurah), "Surah $activeSurah")
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Download,
-                                    contentDescription = strings.audioDownloadSurah,
-                                    tint = palette.chromeContent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.GraphicEq,
-                                contentDescription = null,
-                                tint = palette.inkMuted,
-                                modifier = Modifier
-                                    .padding(horizontal = 12.dp)
-                                    .size(18.dp)
-                            )
-                        }
-                    }
+                if (activeSurah != null) {
+                    val activeReciter = ReciterCatalog.findById(playbackState.selectedReciterId)
+                    val isOfflineReady = activeSurah in downloadState.downloadedSurahs(activeReciter.id)
+                    ReaderAudioScrubBar(
+                        activeSurah = activeSurah,
+                        reciterShortName = activeReciter.shortName,
+                        isOfflineReady = isOfflineReady || playbackState.isPlayingOfflineFile,
+                        playbackState = playbackState,
+                        palette = palette,
+                        onOpenAudioSheet = { showAudioSheet = true },
+                        onPlayOrPause = { onPlayOrPauseSurah(activeSurah) },
+                        onSeekTo = onSeekAudioTo,
+                        onSkipBy = onSkipAudioBy,
+                        onDownloadSurah = {
+                            onDownloadSurahsBatch(listOf(activeSurah), "Surah $activeSurah")
+                        },
+                        onStopAndClose = onStopAudio
+                    )
                 }
             }
 
@@ -989,3 +933,241 @@ private fun AutoScrollControlBar(
         }
     }
 }
+
+@Composable
+private fun ReaderAudioScrubBar(
+    activeSurah: Int,
+    reciterShortName: String,
+    isOfflineReady: Boolean,
+    playbackState: AudioPlaybackUiState,
+    palette: MushafPalette,
+    onOpenAudioSheet: () -> Unit,
+    onPlayOrPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSkipBy: (Long) -> Unit,
+    onDownloadSurah: () -> Unit,
+    onStopAndClose: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    val surahInfo = remember(activeSurah) {
+        QuranSpotCheckCatalog.surahs.firstOrNull { it.number == activeSurah }
+    }
+    val surahTitle = remember(activeSurah, surahInfo) {
+        val name = surahInfo?.englishName ?: "Surah $activeSurah"
+        "$activeSurah. $name"
+    }
+    val sourceLabel = if (isOfflineReady) strings.audioOfflineReady else strings.audioStreamingOnline
+
+    val durationMs = playbackState.durationMs
+    val hasDuration = durationMs > 0L
+
+    var isDragging by remember(activeSurah) { mutableStateOf(false) }
+    var dragPositionMs by remember(activeSurah) { mutableLongStateOf(0L) }
+
+    val displayPositionMs = if (isDragging) {
+        clampSeekPositionMs(dragPositionMs, durationMs)
+    } else {
+        clampSeekPositionMs(playbackState.positionMs, durationMs)
+    }
+
+    val sliderValue = if (hasDuration) {
+        displayPositionMs.toFloat().coerceIn(0f, durationMs.toFloat())
+    } else {
+        0f
+    }
+
+    Surface(
+        color = palette.chromeBackground,
+        border = BorderStroke(0.5.dp, palette.divider),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("reader_mini_audio_bar")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+        ) {
+            // Row 1: Play/Pause, Surah • Qari (Offline/Online), optional Download, Close
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onPlayOrPause,
+                    modifier = Modifier.testTag("reader_mini_audio_toggle")
+                ) {
+                    if (playbackState.isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.chromeContent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (playbackState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (playbackState.isPlaying) strings.audioPauseLabel else strings.audioPlayButton,
+                            tint = palette.chromeContent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onOpenAudioSheet)
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .testTag("reader_mini_audio_info"),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = surahTitle,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.chromeContent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$reciterShortName • $sourceLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (!isOfflineReady) {
+                    IconButton(
+                        onClick = onDownloadSurah,
+                        modifier = Modifier.testTag("reader_mini_audio_download")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = strings.audioDownloadSurah,
+                            tint = palette.chromeContent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onStopAndClose,
+                    modifier = Modifier.testTag("reader_mini_audio_close")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = strings.audioStopClose,
+                        tint = palette.chromeContent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Row 2: Rewind 10s, elapsed timestamp, draggable slider, total duration, Forward 10s
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { onSkipBy(-10_000L) },
+                    enabled = hasDuration,
+                    modifier = Modifier.testTag("reader_mini_audio_rewind")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Replay10,
+                        contentDescription = strings.audioRewind10s,
+                        tint = if (hasDuration) palette.chromeContent else palette.inkMuted.copy(alpha = 0.4f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Text(
+                    text = formatAudioTimeMs(displayPositionMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.inkMuted,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .testTag("reader_mini_audio_elapsed")
+                )
+
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { raw ->
+                        if (hasDuration) {
+                            isDragging = true
+                            dragPositionMs = clampSeekPositionMs(raw.toLong(), durationMs)
+                        }
+                    },
+                    onValueChangeFinished = {
+                        if (hasDuration) {
+                            val target = clampSeekPositionMs(dragPositionMs, durationMs)
+                            isDragging = false
+                            onSeekTo(target)
+                        } else {
+                            isDragging = false
+                        }
+                    },
+                    valueRange = if (hasDuration) 0f..durationMs.toFloat() else 0f..1f,
+                    enabled = hasDuration,
+                    colors = SliderDefaults.colors(
+                        thumbColor = palette.chromeContent,
+                        activeTrackColor = palette.chromeContent,
+                        inactiveTrackColor = palette.divider,
+                        disabledThumbColor = palette.inkMuted.copy(alpha = 0.4f),
+                        disabledActiveTrackColor = palette.inkMuted.copy(alpha = 0.3f),
+                        disabledInactiveTrackColor = palette.divider.copy(alpha = 0.6f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("reader_mini_audio_slider")
+                )
+
+                Text(
+                    text = if (hasDuration) formatAudioTimeMs(durationMs) else "--:--",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.inkMuted,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .padding(start = 4.dp)
+                        .testTag("reader_mini_audio_duration")
+                )
+
+                IconButton(
+                    onClick = { onSkipBy(10_000L) },
+                    enabled = hasDuration,
+                    modifier = Modifier.testTag("reader_mini_audio_forward")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Forward10,
+                        contentDescription = strings.audioForward10s,
+                        tint = if (hasDuration) palette.chromeContent else palette.inkMuted.copy(alpha = 0.4f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun clampSeekPositionMs(targetMs: Long, durationMs: Long): Long {
+    if (durationMs <= 0L) return 0L
+    return targetMs.coerceIn(0L, durationMs)
+}
+
+internal fun formatAudioTimeMs(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L)) / 1000L
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(minutes, seconds)
+    }
+}
+

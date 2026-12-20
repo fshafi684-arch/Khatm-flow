@@ -665,6 +665,9 @@ class MainActivity : ComponentActivity() {
                         onSelectPageIndex = viewModel::selectReaderPage,
                         onJumpToMadaniPage = viewModel::jumpReaderToPage,
                         onPlayOrPauseSurah = audioViewModel::playOrPauseSurah,
+                        onSeekAudioTo = audioViewModel::seekTo,
+                        onSkipAudioBy = audioViewModel::skipBy,
+                        onStopAudio = audioViewModel::stopPlayback,
                         onUpdateAudioRange = audioViewModel::updateAudioRange,
                         onPlaySurahRange = { startSurah, endSurah, repeatSel, repeatSurah ->
                             audioViewModel.playSurahRange(

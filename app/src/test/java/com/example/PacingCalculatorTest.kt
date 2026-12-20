@@ -737,4 +737,18 @@ class PacingCalculatorTest {
         )
         assertEquals(listOf(1, 1, 2, 2, 3, 3, 1, 1, 2, 2, 3, 3), queue)
     }
+
+    @Test
+    fun audioScrubHelpers_formatAndClampSafely() {
+        assertEquals("0:00", com.example.ui.formatAudioTimeMs(0L))
+        assertEquals("0:00", com.example.ui.formatAudioTimeMs(-5_000L))
+        assertEquals("1:05", com.example.ui.formatAudioTimeMs(65_000L))
+        assertEquals("1:01:01", com.example.ui.formatAudioTimeMs(3_661_000L))
+
+        assertEquals(0L, com.example.ui.clampSeekPositionMs(-10_000L, 120_000L))
+        assertEquals(45_000L, com.example.ui.clampSeekPositionMs(45_000L, 120_000L))
+        assertEquals(120_000L, com.example.ui.clampSeekPositionMs(180_000L, 120_000L))
+        assertEquals(0L, com.example.ui.clampSeekPositionMs(30_000L, 0L))
+        assertEquals(0L, com.example.ui.clampSeekPositionMs(30_000L, -100L))
+    }
 }

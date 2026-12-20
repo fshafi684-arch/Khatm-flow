@@ -407,6 +407,7 @@ class QuranAudioViewModel(
         val target = (controller.currentPosition + deltaMs).coerceAtLeast(0L)
         val clamped = if (controller.duration > 0L) target.coerceAtMost(controller.duration) else target
         controller.seekTo(clamped)
+        _playbackState.update { it.copy(positionMs = clamped) }
     }
 
     fun cycleSpeed() {
