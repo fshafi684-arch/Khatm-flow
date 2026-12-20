@@ -6,7 +6,8 @@ on:
       - main
       - master
     paths:
-      - 'apk-distribution/app-debug.apk'
+      - 'apk-distribution/app-debug.apk.part*'
+      - 'apk-distribution/app-debug.apk.sha256'
   workflow_dispatch:
 
 permissions:
@@ -19,15 +20,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate prebuilt APK and SHA-256 checksum
+      - name: Reassemble and validate prebuilt APK and SHA-256 checksum
         id: validate
         run: |
           set -euo pipefail
-          APK_PATH="apk-distribution/app-debug.apk"
-          SHA_PATH="apk-distribution/app-debug.apk.sha256"
+          DIST_DIR="apk-distribution"
+          SHA_PATH="${DIST_DIR}/app-debug.apk.sha256"
+          OUT_APK="${RUNNER_TEMP}/app-debug.apk"
 
-          if [[ ! -f "$APK_PATH" || ! -s "$APK_PATH" ]]; then
-            echo "::error::Prebuilt APK missing or empty at $APK_PATH"
+          shopt -s nullglob
+          PARTS=("${DIST_DIR}"/app-debug.apk.part*)
+          shopt -u nullglob
+
+          if [[ ${#PARTS[@]} -gt 0 ]]; then
+            echo "Reassembling ${#PARTS[@]} prebuilt APK chunks..."
+            printf '%s\n' "${PARTS[@]}" | LC_ALL=C sort | xargs cat > "$OUT_APK"
+          elif [[ -f "${DIST_DIR}/app-debug.apk" && -s "${DIST_DIR}/app-debug.apk" ]]; then
+            cp -f "${DIST_DIR}/app-debug.apk" "$OUT_APK"
+          else
+            echo "::error::No prebuilt APK or chunks found in ${DIST_DIR}/"
+            exit 1
+          fi
+
+          if [[ ! -f "$OUT_APK" || ! -s "$OUT_APK" ]]; then
+            echo "::error::Reassembled APK missing or empty at $OUT_APK"
             exit 1
           fi
 
@@ -37,18 +53,19 @@ jobs:
           fi
 
           EXPECTED_SHA="$(awk '{print $1}' "$SHA_PATH" | head -n 1 | tr -d '\r\n')"
-          ACTUAL_SHA="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          ACTUAL_SHA="$(sha256sum "$OUT_APK" | awk '{print $1}')"
 
           if [[ -z "$EXPECTED_SHA" || "$EXPECTED_SHA" != "$ACTUAL_SHA" ]]; then
             echo "::error::SHA-256 mismatch (expected $EXPECTED_SHA, got $ACTUAL_SHA)"
             exit 1
           fi
 
-          unzip -tq "$APK_PATH"
+          unzip -tq "$OUT_APK"
 
-          APK_BYTES="$(wc -c < "$APK_PATH" | tr -d ' ')"
+          APK_BYTES="$(wc -c < "$OUT_APK" | tr -d ' ')"
           APK_HUMAN="$(numfmt --to=iec-i --suffix=B "$APK_BYTES" 2>/dev/null || echo "${APK_BYTES} bytes")"
 
+          echo "apk_path=${OUT_APK}" >> "$GITHUB_OUTPUT"
           echo "sha256=${ACTUAL_SHA}" >> "$GITHUB_OUTPUT"
           echo "size_bytes=${APK_BYTES}" >> "$GITHUB_OUTPUT"
           echo "size_human=${APK_HUMAN}" >> "$GITHUB_OUTPUT"
@@ -60,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          APK_PATH="apk-distribution/app-debug.apk"
+          APK_PATH="${{ steps.validate.outputs.apk_path }}"
           SHA256="${{ steps.validate.outputs.sha256 }}"
           APK_SIZE="${{ steps.validate.outputs.size_human }} (${{ steps.validate.outputs.size_bytes }} bytes)"
 
