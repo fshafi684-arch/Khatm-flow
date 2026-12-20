@@ -635,11 +635,9 @@ class PacingCalculatorTest {
 
     @Test
     fun bundledOfflineQuran_hasAll604Pages114SurahsAndCleanBismillah() {
-        val assetFile = java.io.File("src/main/assets/${com.example.data.BundledQuranRepository.ASSET_NAME}")
-        assertTrue("Expected bundled asset at ${assetFile.path}", assetFile.exists())
-
-        val index = assetFile.inputStream().use { stream ->
-            com.example.data.BundledQuranRepository.parseGzipStream(stream)
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val index = context.assets.open(com.example.data.BundledQuranRepository.ASSET_NAME).use { stream ->
+            com.example.data.BundledQuranRepository.parseJsonStream(stream)
         }
         assertEquals(604, index.pages.size)
         assertEquals(114, index.surahStartPages.size)
@@ -719,11 +717,9 @@ class PacingCalculatorTest {
 
     @Test
     fun bundledAmharicTefsir_andAudioRangeQueue_workCorrectly() {
-        val assetFile = java.io.File("src/main/assets/${com.example.data.TefsirRepository.AMHARIC_ASSET_NAME}")
-        assertTrue("Expected bundled Amharic Tefsir at ${assetFile.path}", assetFile.exists())
-
-        val amMap = assetFile.inputStream().use { stream ->
-            com.example.data.TefsirRepository.parseCompactGzipMap(stream)
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val amMap = context.assets.open(com.example.data.TefsirRepository.AMHARIC_ASSET_NAME).use { stream ->
+            com.example.data.TefsirRepository.parseCompactJsonMap(stream)
         }
         assertEquals(6236, amMap.size)
         assertTrue(!amMap["1:1"].isNullOrBlank())

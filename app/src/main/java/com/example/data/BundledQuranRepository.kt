@@ -42,8 +42,11 @@ data class BundledQuranIndex(
 
 /**
  * Loads the complete bundled 604-page Quran (Uthmani script + Sahih International English +
- * Juz/Surah indices) straight from `assets/quran_full_604.json.gz` for 100% offline reading
+ * Juz/Surah indices) straight from `assets/quran_full_604.json` for 100% offline reading
  * from the very first launch.
+ *
+ * Stored as plain `.json` in `src/main/assets` (ZIP-deflated automatically inside the APK)
+ * because AGP/aapt strips `.gz` extensions and decompresses `.gz` assets during packaging.
  */
 class BundledQuranRepository(private val context: Context) {
 
@@ -56,7 +59,7 @@ class BundledQuranRepository(private val context: Context) {
         mutex.withLock {
             cachedIndex?.let { return@withLock it }
             val loaded = context.assets.open(ASSET_NAME).use { stream ->
-                parseGzipStream(stream)
+                parseJsonStream(stream)
             }
             cachedIndex = loaded
             loaded
@@ -72,9 +75,16 @@ class BundledQuranRepository(private val context: Context) {
     }
 
     companion object {
-        const val ASSET_NAME = "quran_full_604.json.gz"
+        const val ASSET_NAME = "quran_full_604.json"
         private const val BISMILLAH_PREFIX = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"
         const val BISMILLAH_DISPLAY = "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ"
+
+        fun parseJsonStream(inputStream: InputStream): BundledQuranIndex {
+            val jsonText = inputStream.bufferedReader(Charsets.UTF_8).use {
+                it.readText()
+            }
+            return parseRawJson(jsonText)
+        }
 
         fun parseGzipStream(inputStream: InputStream): BundledQuranIndex {
             val jsonText = GZIPInputStream(inputStream).bufferedReader(Charsets.UTF_8).use {

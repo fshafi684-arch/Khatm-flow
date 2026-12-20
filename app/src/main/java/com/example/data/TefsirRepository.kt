@@ -28,8 +28,8 @@ data class TefsirStoreState(
 
 /**
  * Provides verse-by-verse Tefsir & Translation text keyed by "surahNumber:numberInSurah".
- * - English (Saheeh International): already bundled inside `quran_full_604.json.gz`.
- * - Amharic (Sadiq & Sani Habib): bundled offline inside `assets/quran_tefsir_am.json.gz`.
+ * - English (Saheeh International): already bundled inside `quran_full_604.json`.
+ * - Amharic (Sadiq & Sani Habib): bundled offline inside `assets/quran_tefsir_am.json`.
  * - Afaan Oromoo (Ghali Apapur) & Arabic Al-Muyassar: download-once and cache in app-private storage.
  */
 class TefsirRepository(private val context: Context) {
@@ -71,7 +71,7 @@ class TefsirRepository(private val context: Context) {
             val localStreamResult = runCatching {
                 when (language) {
                     TefsirLanguage.AMHARIC -> {
-                        context.assets.open(AMHARIC_ASSET_NAME).use(::parseCompactGzipMap)
+                        context.assets.open(AMHARIC_ASSET_NAME).use(::parseCompactJsonMap)
                     }
                     TefsirLanguage.OROMIC, TefsirLanguage.ARABIC_MUYASSAR -> {
                         val f = cacheFileFor(language)
@@ -206,7 +206,7 @@ class TefsirRepository(private val context: Context) {
     }
 
     companion object {
-        const val AMHARIC_ASSET_NAME = "quran_tefsir_am.json.gz"
+        const val AMHARIC_ASSET_NAME = "quran_tefsir_am.json"
         const val OROMO_EDITION_URL =
             "https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/orm-ghaliapapurapag.min.json"
         const val ARABIC_MUYASSAR_URL =
@@ -214,10 +214,21 @@ class TefsirRepository(private val context: Context) {
 
         fun key(surahNumber: Int, numberInSurah: Int): String = "$surahNumber:$numberInSurah"
 
+        fun parseCompactJsonMap(inputStream: InputStream): Map<String, String> {
+            val rawJson = inputStream.bufferedReader(Charsets.UTF_8).use {
+                it.readText()
+            }
+            return parseCompactJsonString(rawJson)
+        }
+
         fun parseCompactGzipMap(inputStream: InputStream): Map<String, String> {
             val rawJson = GZIPInputStream(inputStream).bufferedReader(Charsets.UTF_8).use {
                 it.readText()
             }
+            return parseCompactJsonString(rawJson)
+        }
+
+        private fun parseCompactJsonString(rawJson: String): Map<String, String> {
             val root = JSONObject(rawJson)
             val map = HashMap<String, String>(root.length())
             val iter = root.keys()

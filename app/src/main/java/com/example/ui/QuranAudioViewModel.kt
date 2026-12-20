@@ -60,7 +60,7 @@ class QuranAudioViewModel(
 
     val downloadState: StateFlow<OfflineAudioStorageSnapshot> = downloadManager.state
 
-    private var pendingAutoPlay: Pair<String, Int>? = null
+    private var pendingControllerAction: (() -> Unit)? = null
     private var currentTrackUrlFallbackAttempted = false
 
     private val playerListener = object : Player.Listener {
@@ -130,7 +130,8 @@ class QuranAudioViewModel(
         viewModelScope.launch {
             downloadManager.refreshIndex()
         }
-        connectController()
+        // Connect MediaController lazily on first playback to avoid starting QuranPlaybackService
+        // (and Media3's Android Auto connection probe) when the user hasn't played audio.
         viewModelScope.launch {
             while (true) {
                 val controller = mediaController
@@ -147,6 +148,7 @@ class QuranAudioViewModel(
     }
 
     private fun connectController() {
+        if (controllerFuture != null) return
         val token = SessionToken(appContext, ComponentName(appContext, QuranPlaybackService::class.java))
         val future = MediaController.Builder(appContext, token).buildAsync()
         controllerFuture = future
@@ -161,9 +163,18 @@ class QuranAudioViewModel(
                         Player.REPEAT_MODE_OFF
                     }
                     controller.setPlaybackSpeed(_playbackState.value.playbackSpeed)
-                    pendingAutoPlay?.let { (reciterId, surah) ->
-                        pendingAutoPlay = null
-                        playSurah(surah, reciterIdOverride = reciterId)
+                    val action = pendingControllerAction
+                    pendingControllerAction = null
+                    action?.invoke()
+                }.onFailure {
+                    controllerFuture = null
+                    pendingControllerAction = null
+                    _playbackState.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            errorMessage = "Unable to connect audio service. Please try again."
+                        )
                     }
                 }
             },
@@ -222,7 +233,7 @@ class QuranAudioViewModel(
         }
 
         if (mediaController == null) {
-            pendingAutoPlay = reciter.id to safeSurah
+            pendingControllerAction = { playSurah(safeSurah, reciterIdOverride = reciter.id) }
             _playbackState.update {
                 it.copy(
                     selectedReciterId = reciter.id,
@@ -231,6 +242,7 @@ class QuranAudioViewModel(
                     errorMessage = null
                 )
             }
+            connectController()
             return
         }
 
@@ -327,7 +339,9 @@ class QuranAudioViewModel(
 
         val controller = mediaController
         if (controller == null) {
-            pendingAutoPlay = reciter.id to safeStart
+            pendingControllerAction = {
+                playSurahRange(safeStart, safeEnd, safeSel, safeSurahRep, reciterIdOverride = reciter.id)
+            }
             _playbackState.update {
                 it.copy(
                     selectedReciterId = reciter.id,
@@ -336,6 +350,7 @@ class QuranAudioViewModel(
                     errorMessage = null
                 )
             }
+            connectController()
             return
         }
 
@@ -425,6 +440,7 @@ class QuranAudioViewModel(
     }
 
     fun stopPlayback() {
+        pendingControllerAction = null
         mediaController?.stop()
         mediaController?.clearMediaItems()
         _playbackState.update {
