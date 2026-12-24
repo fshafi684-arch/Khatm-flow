@@ -158,6 +158,141 @@ enum class ReaderDisplayMode {
     AYAH_CARDS
 }
 
+enum class ReaderViewUnit {
+    SURAH,
+    PAGE,
+    JUZ,
+    HIZB;
+
+    companion object {
+        fun fromName(raw: String?): ReaderViewUnit =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PAGE
+    }
+}
+
+enum class MushafType(
+    val code: String,
+    val displayName: String,
+    val subtitle: String,
+    val defaultFont: ArabicFontOption,
+    val enablesTajweedByDefault: Boolean = false,
+    val isScannedEdition: Boolean = false,
+    val totalPages: Int = 604,
+    val fileExtension: String = "png"
+) {
+    UNICODE_TEXT(
+        code = "unicode",
+        displayName = "Mushaf Unicode Text",
+        subtitle = "The basic Unicode mushaf with font adjustment options",
+        defaultFont = ArabicFontOption.AMIRI,
+        isScannedEdition = false,
+        totalPages = 604
+    ),
+    CLASSIC_MADANI(
+        code = "classic_madani",
+        displayName = "Classic Madani Mushaf",
+        subtitle = "Hijri 1405 classic Madani script from the King Fahd Quran Complex",
+        defaultFont = ArabicFontOption.AMIRI,
+        isScannedEdition = true,
+        totalPages = 604,
+        fileExtension = "png"
+    ),
+    INDOPAK_NASKH(
+        code = "indopak_naskh",
+        displayName = "Naskh (Indopak)",
+        subtitle = "Mushaf, Naskh (Indopak) script, popular in Bangladesh, India, Indonesia, Pakistan",
+        defaultFont = ArabicFontOption.LATEEF,
+        isScannedEdition = true,
+        totalPages = 548,
+        fileExtension = "webp"
+    ),
+    MADANI_TAJWEED(
+        code = "madani_tajweed",
+        displayName = "Madani Mushaf with Tajweed",
+        subtitle = "Mushaf, Madani script, with Tajweed colouring",
+        defaultFont = ArabicFontOption.AMIRI,
+        enablesTajweedByDefault = true,
+        isScannedEdition = true,
+        totalPages = 604,
+        fileExtension = "png"
+    ),
+    MADANI_1440(
+        code = "madani_1440",
+        displayName = "Madani Mushaf (1440)",
+        subtitle = "Hijri 1440 Madani script from the King Fahd Quran Complex",
+        defaultFont = ArabicFontOption.SCHEHERAZADE_NEW,
+        isScannedEdition = true,
+        totalPages = 604,
+        fileExtension = "webp"
+    ),
+    WARSH(
+        code = "warsh",
+        displayName = "Warsh",
+        subtitle = "Important Note: This version is for those who read the riwaya of Warsh. If you don't understand what it means, please download Madani/Naskh Indopak mushaf instead.",
+        defaultFont = ArabicFontOption.AMIRI,
+        isScannedEdition = true,
+        totalPages = 604,
+        fileExtension = "png"
+    ),
+    QALOON(
+        code = "qaloon",
+        displayName = "Qaloon",
+        subtitle = "Important Note: This version is for those who read the riwaya of Qaloon. If you don't understand what it means, please download Madani/Naskh Indopak mushaf instead.",
+        defaultFont = ArabicFontOption.AMIRI,
+        isScannedEdition = true,
+        totalPages = 604,
+        fileExtension = "png"
+    ),
+    SHEMERLY(
+        code = "shemerly",
+        displayName = "Shemerly",
+        subtitle = "Shemerly print, popular in Egypt and a few other countries.",
+        defaultFont = ArabicFontOption.NOTO_NASKH_ARABIC,
+        isScannedEdition = true,
+        totalPages = 522,
+        fileExtension = "png"
+    );
+
+    fun pageUrlFor(editionPage: Int): String? {
+        val p = editionPage.coerceIn(1, totalPages)
+        val padded = p.toString().padStart(3, '0')
+        return when (this) {
+            UNICODE_TEXT -> null
+            CLASSIC_MADANI -> "https://android.quran.com/data/width_1260/page$padded.png"
+            INDOPAK_NASKH -> {
+                // Release v2 serves 548 pages numbered 002.webp..549.webp
+                val assetNum = (p + 1).toString().padStart(3, '0')
+                "https://github.com/vincenzoh-gh/16-Line-Quran/releases/download/v2/$assetNum.webp"
+            }
+            MADANI_TAJWEED -> "https://raw.githubusercontent.com/QuranHub/quran-pages-images/main/ayat/tajweed/$p.png"
+            MADANI_1440 -> "https://motakafi-mushaf.pages.dev/images/hafs/$padded.webp"
+            WARSH -> "https://android.quran.com/data/warsh/width_1260/page$padded.png"
+            QALOON -> "https://android.quran.com/data/qaloon/width_1260/page$padded.png"
+            SHEMERLY -> "https://archive.org/download/shamerly/$padded.png"
+        }
+    }
+
+    /** Maps a standard 1..604 Madani page number onto this edition's page numbering. */
+    fun mapFromMadaniPage(madaniPage: Int): Int {
+        val clamped = madaniPage.coerceIn(1, 604)
+        if (totalPages == 604) return clamped
+        return (((clamped - 1) * (totalPages - 1)) / 603 + 1).coerceIn(1, totalPages)
+    }
+
+    /** Maps this edition's page number back to the nearest 1..604 Madani page. */
+    fun mapToMadaniPage(editionPage: Int): Int {
+        val clamped = editionPage.coerceIn(1, totalPages)
+        if (totalPages == 604) return clamped
+        return (((clamped - 1) * 603) / (totalPages - 1).coerceAtLeast(1) + 1).coerceIn(1, 604)
+    }
+
+    companion object {
+        fun fromCode(code: String?): MushafType {
+            return entries.firstOrNull { it.code == code || it.name == code } ?: UNICODE_TEXT
+        }
+    }
+}
+
 enum class MushafPageTint {
     PARCHMENT,
     SEPIA,
@@ -214,7 +349,13 @@ data class AppSettings(
     val arabicFont: ArabicFontOption = ArabicFontOption.AMIRI,
     val arabicFontSizeSp: Float = 24f,
     val tefsirFontSizeSp: Float = 15f,
-    val autoScrollSpeedLevel: Int = 6
+    val autoScrollSpeedLevel: Int = 6,
+    val mushafType: MushafType = MushafType.UNICODE_TEXT,
+    val readerViewUnit: ReaderViewUnit = ReaderViewUnit.PAGE,
+    val showArabicText: Boolean = true,
+    val showTranslationText: Boolean = false,
+    val showTafsirText: Boolean = false,
+    val tajweedEnabled: Boolean = false
 )
 
 data class ReadingPlan(

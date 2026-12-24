@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.BundledQuranIndex
 import com.example.data.BundledQuranRepository
 import com.example.data.KhatmFlowNetworkClient
+import com.example.data.MushafDownloadProgress
+import com.example.data.MushafPageRepository
 import com.example.data.PlanPreferencesRepository
 import com.example.data.QuranPageCacheStore
 import com.example.data.TefsirRepository
@@ -120,7 +122,8 @@ class KhatmFlowViewModel(
     private val networkClient: KhatmFlowNetworkClient,
     private val quranCacheStore: QuranPageCacheStore,
     private val bundledQuranRepository: BundledQuranRepository,
-    private val tefsirRepository: TefsirRepository
+    private val tefsirRepository: TefsirRepository,
+    val mushafPageRepository: MushafPageRepository
 ) : ViewModel() {
 
     private val setupDraft = MutableStateFlow(
@@ -148,6 +151,9 @@ class KhatmFlowViewModel(
     val quranIndex: StateFlow<BundledQuranIndex?> = _quranIndex.asStateFlow()
 
     val tefsirState: StateFlow<TefsirStoreState> = tefsirRepository.state
+    val mushafCachedCounts: StateFlow<Map<String, Int>> = mushafPageRepository.cachedCounts
+    val mushafDownloadProgress: StateFlow<MushafDownloadProgress?> = mushafPageRepository.downloadProgress
+    private var activeMushafDownloadJob: kotlinx.coroutines.Job? = null
 
     private data class DashboardUiOverlay(
         val tab: DashboardTab,
@@ -252,6 +258,9 @@ class KhatmFlowViewModel(
     init {
         refreshPrayerTimesIfStale()
         ensureBundledQuranLoaded()
+        viewModelScope.launch {
+            mushafPageRepository.refreshCachedCounts()
+        }
         viewModelScope.launch {
             tefsirRepository.refreshAvailable()
             val savedLang = repository.persistedStateFlow.first().settings.tefsirLanguage
@@ -685,6 +694,159 @@ class KhatmFlowViewModel(
         }
     }
 
+    fun setMushafType(mushafType: com.example.model.MushafType) {
+        val currentSettings = uiState.value.settings
+        val updated = if (mushafType.isScannedEdition) {
+            currentSettings.copy(
+                mushafType = mushafType,
+                arabicFont = mushafType.defaultFont,
+                tajweedEnabled = mushafType.enablesTajweedByDefault,
+                showArabicText = true,
+                showTranslationText = false,
+                showTafsirText = false,
+                readerDisplayMode = ReaderDisplayMode.MUSHAF
+            )
+        } else {
+            currentSettings.copy(
+                mushafType = mushafType,
+                arabicFont = mushafType.defaultFont,
+                tajweedEnabled = mushafType.enablesTajweedByDefault
+            )
+        }
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun downloadMushafPages(
+        edition: com.example.model.MushafType,
+        pages: List<Int>,
+        label: String,
+        onFeedback: ((String) -> Unit)? = null
+    ) {
+        if (!edition.isScannedEdition || activeMushafDownloadJob?.isActive == true) return
+        activeMushafDownloadJob = viewModelScope.launch {
+            mushafPageRepository.downloadPagesOffline(
+                edition = edition,
+                pages = pages,
+                label = label
+            ) { downloaded, failed ->
+                if (onFeedback != null) {
+                    val msg = when {
+                        downloaded == 0 && failed == 0 -> "${edition.displayName} $label is already saved offline"
+                        failed == 0 -> "Saved $downloaded pages of ${edition.displayName} ($label)"
+                        else -> "Saved $downloaded pages ($failed failed — check connection)"
+                    }
+                    onFeedback(msg)
+                }
+            }
+        }
+    }
+
+    fun downloadJuzMushafPages(
+        edition: com.example.model.MushafType,
+        juzNumber: Int,
+        onFeedback: ((String) -> Unit)? = null
+    ) {
+        val idx = _quranIndex.value
+        val madaniStart = idx?.startPageForJuz(juzNumber) ?: ((juzNumber - 1) * 20 + 1).coerceIn(1, 604)
+        val madaniEnd = if (juzNumber < 30) {
+            ((idx?.startPageForJuz(juzNumber + 1) ?: (madaniStart + 20)) - 1).coerceIn(madaniStart, 604)
+        } else {
+            604
+        }
+        val editionStart = edition.mapFromMadaniPage(madaniStart)
+        val editionEnd = edition.mapFromMadaniPage(madaniEnd).coerceAtLeast(editionStart)
+        downloadMushafPages(
+            edition = edition,
+            pages = (editionStart..editionEnd).toList(),
+            label = "Juz $juzNumber",
+            onFeedback = onFeedback
+        )
+    }
+
+    fun downloadAllMushafPages(
+        edition: com.example.model.MushafType,
+        onFeedback: ((String) -> Unit)? = null
+    ) {
+        downloadMushafPages(
+            edition = edition,
+            pages = (1..edition.totalPages).toList(),
+            label = "Full Mushaf",
+            onFeedback = onFeedback
+        )
+    }
+
+    fun cancelMushafDownload() {
+        activeMushafDownloadJob?.cancel()
+        activeMushafDownloadJob = null
+    }
+
+    fun clearMushafCache(
+        edition: com.example.model.MushafType,
+        onFeedback: ((String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            mushafPageRepository.clearEditionCache(edition)
+            onFeedback?.invoke("Cleared cached pages for ${edition.displayName}")
+        }
+    }
+
+    fun setReaderViewUnit(unit: com.example.model.ReaderViewUnit) {
+        val currentSettings = uiState.value.settings
+        if (currentSettings.readerViewUnit == unit) return
+        val updated = currentSettings.copy(readerViewUnit = unit)
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun setShowArabicText(show: Boolean) {
+        val current = uiState.value.settings
+        if (!show && !current.showTranslationText && !current.showTafsirText) return
+        val updated = current.copy(showArabicText = show)
+        viewModelScope.launch { repository.saveSettings(updated) }
+    }
+
+    fun setShowTranslationText(show: Boolean) {
+        val current = uiState.value.settings
+        if (!show && !current.showArabicText && !current.showTafsirText) return
+        val updated = current.copy(
+            showTranslationText = show,
+            readerDisplayMode = if (show || current.showTafsirText) ReaderDisplayMode.AYAH_CARDS else ReaderDisplayMode.MUSHAF
+        )
+        viewModelScope.launch { repository.saveSettings(updated) }
+    }
+
+    fun setShowTafsirText(show: Boolean) {
+        val current = uiState.value.settings
+        if (!show && !current.showArabicText && !current.showTranslationText) return
+        val updated = current.copy(
+            showTafsirText = show,
+            readerDisplayMode = if (show || current.showTranslationText) ReaderDisplayMode.AYAH_CARDS else ReaderDisplayMode.MUSHAF
+        )
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+            if (show) {
+                tefsirRepository.ensureLoaded(current.tefsirLanguage)
+            }
+        }
+    }
+
+    fun setTajweedEnabled(enabled: Boolean) {
+        val current = uiState.value.settings
+        val updated = current.copy(
+            tajweedEnabled = enabled,
+            // If user explicitly turns Tajweed OFF while on MADANI_TAJWEED, step to CLASSIC_MADANI
+            mushafType = if (!enabled && current.mushafType == com.example.model.MushafType.MADANI_TAJWEED) {
+                com.example.model.MushafType.CLASSIC_MADANI
+            } else {
+                current.mushafType
+            }
+        )
+        viewModelScope.launch { repository.saveSettings(updated) }
+    }
+
     fun selectCityPreset(preset: CityPreset) {
         val currentSettings = uiState.value.settings
         val updated = currentSettings.copy(
@@ -1073,7 +1235,8 @@ class KhatmFlowViewModel(
                 networkClient = KhatmFlowNetworkClient(),
                 quranCacheStore = QuranPageCacheStore(appContext),
                 bundledQuranRepository = BundledQuranRepository(appContext),
-                tefsirRepository = TefsirRepository(appContext)
+                tefsirRepository = TefsirRepository(appContext),
+                mushafPageRepository = MushafPageRepository(appContext)
             ) as T
         }
     }

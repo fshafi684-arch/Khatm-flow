@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -108,6 +109,7 @@ fun SettingsDialog(
     onToggleDarkMode: (Boolean) -> Unit,
     onSetReaderDisplayMode: (ReaderDisplayMode) -> Unit,
     onSetMushafPageTint: (MushafPageTint) -> Unit,
+    onOpenSelectMushaf: () -> Unit = {},
     tefsirState: TefsirStoreState,
     onSelectTefsirLanguage: (TefsirLanguage) -> Unit,
     onDownloadTefsirLanguage: (TefsirLanguage) -> Unit,
@@ -449,6 +451,43 @@ fun SettingsDialog(
                             text = strings.audioSettingsSectionTitle,
                             style = MaterialTheme.typography.titleSmall
                         )
+                    }
+
+                    // Mushaf Type selector (all 8 editions with real printed previews)
+                    Surface(
+                        onClick = onOpenSelectMushaf,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_mushaf_type_button"),
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${strings.mushafTypeLabel} (${com.example.model.MushafType.entries.size} editions)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = settings.mushafType.displayName,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = strings.selectMushafTitle,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
                     Text(

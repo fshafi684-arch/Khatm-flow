@@ -91,11 +91,15 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.OfflineAudioStorageSnapshot
 import com.example.audio.ReciterCatalog
 import com.example.data.BundledQuranIndex
+import com.example.data.MushafDownloadProgress
+import com.example.data.MushafPageRepository
 import com.example.data.TefsirStoreState
 import com.example.domain.QuranSpotCheckCatalog
 import com.example.model.ArabicFontOption
 import com.example.model.MushafPageTint
+import com.example.model.MushafType
 import com.example.model.ReaderDisplayMode
+import com.example.model.ReaderViewUnit
 import com.example.model.TefsirLanguage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -116,6 +120,12 @@ fun QuranReaderSheet(
     readerState: QuranReaderUiState,
     quranIndex: BundledQuranIndex?,
     readerDisplayMode: ReaderDisplayMode,
+    mushafType: MushafType = MushafType.UNICODE_TEXT,
+    readerViewUnit: ReaderViewUnit = ReaderViewUnit.PAGE,
+    showArabicText: Boolean = true,
+    showTranslationText: Boolean = false,
+    showTafsirText: Boolean = false,
+    tajweedEnabled: Boolean = false,
     mushafZoomScale: Float,
     mushafPageTint: MushafPageTint,
     tefsirLanguage: TefsirLanguage,
@@ -127,7 +137,20 @@ fun QuranReaderSheet(
     verifiedMadaniPages: Set<Int>,
     playbackState: AudioPlaybackUiState,
     downloadState: OfflineAudioStorageSnapshot,
+    mushafPageRepository: MushafPageRepository? = null,
+    mushafCachedCounts: Map<String, Int> = emptyMap(),
+    mushafDownloadProgress: MushafDownloadProgress? = null,
     onSetReaderDisplayMode: (ReaderDisplayMode) -> Unit,
+    onSetMushafType: (MushafType) -> Unit = {},
+    onDownloadJuzMushaf: (MushafType, Int) -> Unit = { _, _ -> },
+    onDownloadAllMushaf: (MushafType) -> Unit = {},
+    onCancelMushafDownload: () -> Unit = {},
+    onClearMushafCache: (MushafType) -> Unit = {},
+    onSetReaderViewUnit: (ReaderViewUnit) -> Unit = {},
+    onToggleArabicText: (Boolean) -> Unit = {},
+    onToggleTranslationText: (Boolean) -> Unit = {},
+    onToggleTafsirText: (Boolean) -> Unit = {},
+    onToggleTajweed: (Boolean) -> Unit = {},
     onSetMushafZoomScale: (Float) -> Unit,
     onSetMushafPageTint: (MushafPageTint) -> Unit,
     onSelectTefsirLanguage: (TefsirLanguage) -> Unit,
@@ -165,7 +188,11 @@ fun QuranReaderSheet(
 
     var showJumpDialog by remember { mutableStateOf(false) }
     var showDisplayMenu by remember { mutableStateOf(false) }
+    var showSelectMushafSheet by remember { mutableStateOf(false) }
+    var showTajweedRulesSheet by remember { mutableStateOf(false) }
     var showAudioSheet by remember { mutableStateOf(false) }
+    val isDarkReader = mushafPageTint == MushafPageTint.NIGHT
+    val showAyahCardLayout = showTranslationText || showTafsirText || !showArabicText || readerDisplayMode == ReaderDisplayMode.AYAH_CARDS && (showTranslationText || showTafsirText)
 
     // Local pinch zoom multiplier layered on top of arabicFontSizeSp
     var zoomScale by remember { mutableFloatStateOf(mushafZoomScale.coerceIn(0.85f, 2.0f)) }
@@ -236,9 +263,14 @@ fun QuranReaderSheet(
     val primarySurahInfo = remember(primarySurahNumber) {
         QuranSpotCheckCatalog.surahs.firstOrNull { it.number == primarySurahNumber }
     }
-    val headerTitle = remember(primarySurahNumber, primarySurahInfo, currentJuz, strings.juzWord) {
+    val currentHizb = quranIndex?.hizbForPage(currentPageNum) ?: (((currentJuz - 1) * 2) + 1)
+    val headerTitle = remember(primarySurahNumber, primarySurahInfo, currentJuz, currentHizb, readerViewUnit, strings.juzWord, strings.drawerViewUnitHizb) {
         val name = primarySurahInfo?.englishName ?: "Surah $primarySurahNumber"
-        "$primarySurahNumber. $name, ${strings.juzWord} $currentJuz"
+        when (readerViewUnit) {
+            ReaderViewUnit.HIZB -> "$primarySurahNumber. $name, ${strings.drawerViewUnitHizb} $currentHizb"
+            ReaderViewUnit.PAGE -> "$primarySurahNumber. $name, p.$currentPageNum"
+            else -> "$primarySurahNumber. $name, ${strings.juzWord} $currentJuz"
+        }
     }
 
     // Update ViewModel page index & run 20s dwell verification timer for the visible page
@@ -268,10 +300,15 @@ fun QuranReaderSheet(
         containerColor = palette.pageBackground,
         dragHandle = null
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.96f)
+                .background(palette.pageBackground)
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
                 .background(palette.pageBackground)
                 .navigationBarsPadding()
         ) {
@@ -362,7 +399,22 @@ fun QuranReaderSheet(
                 }
             }
 
-            // Main Continuous Scrolling Surface (Mushaf or Tefsir Mode)
+            // Compact offline cache/download bar when viewing an authentic scanned Mushaf
+            val useScannedMushaf = mushafType.isScannedEdition && !showAyahCardLayout && mushafPageRepository != null
+            if (useScannedMushaf) {
+                RealMushafStatusBar(
+                    edition = mushafType,
+                    currentJuz = currentJuz,
+                    cachedCount = mushafCachedCounts[mushafType.code] ?: 0,
+                    downloadProgress = mushafDownloadProgress,
+                    palette = palette,
+                    onDownloadCurrentJuz = { onDownloadJuzMushaf(mushafType, currentJuz) },
+                    onCancelDownload = onCancelMushafDownload,
+                    onOpenSelectMushaf = { showSelectMushafSheet = true }
+                )
+            }
+
+            // Main Continuous Scrolling Surface (Real Scanned Mushaf, Unicode Mushaf, or Tefsir Mode)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -424,13 +476,32 @@ fun QuranReaderSheet(
                                     }
                                     val showJuzInBanner = index == 0 || pageJuz != prevJuz
 
-                                    if (readerDisplayMode == ReaderDisplayMode.MUSHAF) {
+                                    val pageHizb = remember(pageNum, quranIndex, pageJuz) {
+                                        quranIndex?.hizbForPage(pageNum) ?: (((pageJuz - 1) * 2) + 1)
+                                    }
+                                    if (useScannedMushaf && mushafPageRepository != null) {
+                                        RealMushafPageItem(
+                                            edition = mushafType,
+                                            madaniPage = pageNum,
+                                            juzNumber = pageJuz,
+                                            showJuzInBanner = showJuzInBanner,
+                                            pageTint = mushafPageTint,
+                                            palette = palette,
+                                            repository = mushafPageRepository,
+                                            onSwitchToUnicode = { onSetMushafType(MushafType.UNICODE_TEXT) }
+                                        )
+                                    } else if (!showAyahCardLayout) {
                                         ContinuousMushafPageItem(
                                             content = pageContent,
                                             madaniPage = pageNum,
                                             juzNumber = pageJuz,
+                                            hizbNumber = pageHizb,
+                                            viewUnit = readerViewUnit,
                                             showJuzInBanner = showJuzInBanner,
                                             palette = palette,
+                                            mushafType = mushafType,
+                                            tajweedEnabled = tajweedEnabled,
+                                            isDark = isDarkReader,
                                             arabicFont = arabicFont,
                                             effectiveArabicSizeSp = effectiveArabicSizeSp
                                         )
@@ -439,8 +510,16 @@ fun QuranReaderSheet(
                                             content = pageContent,
                                             madaniPage = pageNum,
                                             juzNumber = pageJuz,
+                                            hizbNumber = pageHizb,
+                                            viewUnit = readerViewUnit,
                                             showJuzInBanner = showJuzInBanner,
                                             palette = palette,
+                                            mushafType = mushafType,
+                                            showArabicText = showArabicText,
+                                            showTranslationText = showTranslationText,
+                                            showTafsirText = showTafsirText,
+                                            tajweedEnabled = tajweedEnabled,
+                                            isDark = isDarkReader,
                                             arabicFont = arabicFont,
                                             effectiveArabicSizeSp = effectiveArabicSizeSp,
                                             tefsirLanguage = tefsirLanguage,
@@ -688,12 +767,51 @@ fun QuranReaderSheet(
                 }
             }
         }
+
+        // Right-side Reader Display Options Drawer overlaying the live Mushaf page
+        ReaderDisplayDrawer(
+            visible = showDisplayMenu,
+            readerViewUnit = readerViewUnit,
+            showArabicText = showArabicText,
+            showTranslationText = showTranslationText,
+            showTafsirText = showTafsirText,
+            tajweedEnabled = tajweedEnabled,
+            mushafType = mushafType,
+            mushafCachedCounts = mushafCachedCounts,
+            tefsirLanguage = tefsirLanguage,
+            tefsirState = tefsirState,
+            arabicFont = arabicFont,
+            arabicFontSizeSp = arabicFontSizeSp,
+            tefsirFontSizeSp = tefsirFontSizeSp,
+            mushafPageTint = mushafPageTint,
+            onSetReaderViewUnit = { unit ->
+                onSetReaderViewUnit(unit)
+                val targetMode = if (showTranslationText || showTafsirText) ReaderDisplayMode.AYAH_CARDS else ReaderDisplayMode.MUSHAF
+                onSetReaderDisplayMode(targetMode)
+            },
+            onToggleArabicText = onToggleArabicText,
+            onToggleTranslationText = onToggleTranslationText,
+            onToggleTafsirText = onToggleTafsirText,
+            onToggleTajweed = onToggleTajweed,
+            onSelectTefsirLanguage = onSelectTefsirLanguage,
+            onDownloadTefsirLanguage = onDownloadTefsirLanguage,
+            onOpenSelectMushaf = { showSelectMushafSheet = true },
+            onOpenTajweedRules = { showTajweedRulesSheet = true },
+            onSelectArabicFont = onSelectArabicFont,
+            onSetArabicFontSizeSp = onSetArabicFontSizeSp,
+            onSetTefsirFontSizeSp = onSetTefsirFontSizeSp,
+            onSetMushafPageTint = onSetMushafPageTint,
+            onOpenSettings = onOpenSettings,
+            onDismiss = { showDisplayMenu = false }
+        )
+        }
     }
 
     if (showJumpDialog) {
         MushafJumpDialog(
             currentMadaniPage = currentPageNum,
             quranIndex = quranIndex,
+            initialViewUnit = readerViewUnit,
             onJumpToPage = { page ->
                 val idx = readerState.madaniPages.indexOf(page)
                 if (idx >= 0) {
@@ -705,24 +823,25 @@ fun QuranReaderSheet(
         )
     }
 
-    if (showDisplayMenu) {
-        DisplayOptionsMenuSheet(
-            readerDisplayMode = readerDisplayMode,
-            tefsirLanguage = tefsirLanguage,
-            tefsirState = tefsirState,
-            arabicFont = arabicFont,
-            arabicFontSizeSp = arabicFontSizeSp,
-            tefsirFontSizeSp = tefsirFontSizeSp,
-            mushafPageTint = mushafPageTint,
-            onSetReaderDisplayMode = onSetReaderDisplayMode,
-            onSelectTefsirLanguage = onSelectTefsirLanguage,
-            onDownloadTefsirLanguage = onDownloadTefsirLanguage,
-            onSelectArabicFont = onSelectArabicFont,
-            onSetArabicFontSizeSp = onSetArabicFontSizeSp,
-            onSetTefsirFontSizeSp = onSetTefsirFontSizeSp,
-            onSetMushafPageTint = onSetMushafPageTint,
-            onOpenSettings = onOpenSettings,
-            onDismiss = { showDisplayMenu = false }
+    if (showSelectMushafSheet) {
+        SelectMushafSheet(
+            currentMushafType = mushafType,
+            isDark = isDarkReader,
+            cachedCounts = mushafCachedCounts,
+            downloadProgress = mushafDownloadProgress,
+            onDownloadAll = onDownloadAllMushaf,
+            onClearCache = onClearMushafCache,
+            onSave = { selected ->
+                onSetMushafType(selected)
+            },
+            onDismiss = { showSelectMushafSheet = false }
+        )
+    }
+
+    if (showTajweedRulesSheet) {
+        TajweedRulesSheet(
+            isDark = isDarkReader,
+            onDismiss = { showTajweedRulesSheet = false }
         )
     }
 

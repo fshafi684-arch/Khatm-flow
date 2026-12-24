@@ -38,6 +38,39 @@ data class BundledQuranIndex(
     fun startPageForJuz(juzNumber: Int): Int = juzStartPages[juzNumber.coerceIn(1, 30)] ?: 1
 
     fun juzForPage(pageNumber: Int): Int = juzByPage[pageNumber.coerceIn(1, 604)] ?: 1
+
+    /**
+     * Maps Hizb 1..60 to its starting Madani page using the bundled Juz boundaries
+     * (2 Hizb per Juz). Odd Hizb start with their Juz; even Hizb start at the midpoint page
+     * (preferring the page in the second half that carries the nearest Rub-el-Hizb ۞ marker).
+     */
+    fun startPageForHizb(hizbNumber: Int): Int {
+        val clamped = hizbNumber.coerceIn(1, 60)
+        val juz = ((clamped - 1) / 2) + 1
+        val juzStart = startPageForJuz(juz)
+        if (clamped % 2 == 1) return juzStart
+        val nextJuzStart = if (juz < 30) startPageForJuz(juz + 1) else 605
+        val midpoint = (juzStart + nextJuzStart) / 2
+        val windowStart = (midpoint - 2).coerceAtLeast(juzStart + 1)
+        val windowEnd = (midpoint + 2).coerceAtMost(nextJuzStart - 1)
+        val rubPage = (windowStart..windowEnd).firstOrNull { p ->
+            pages[p]?.ayahs?.any { it.arabicText.contains('\u06DE') } == true
+        }
+        return (rubPage ?: midpoint).coerceIn(1, 604)
+    }
+
+    fun hizbForPage(pageNumber: Int): Int {
+        val p = pageNumber.coerceIn(1, 604)
+        var current = 1
+        for (h in 1..60) {
+            if (startPageForHizb(h) <= p) {
+                current = h
+            } else {
+                break
+            }
+        }
+        return current
+    }
 }
 
 /**

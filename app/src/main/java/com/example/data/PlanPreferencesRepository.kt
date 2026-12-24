@@ -23,9 +23,11 @@ import com.example.model.GroupJuzClaim
 import com.example.model.GroupKhatmCircle
 import com.example.model.ArabicFontOption
 import com.example.model.MushafPageTint
+import com.example.model.MushafType
 import com.example.model.PrayerSlot
 import com.example.model.PrayerTimesCache
 import com.example.model.ReaderDisplayMode
+import com.example.model.ReaderViewUnit
 import com.example.model.ReadingPlan
 import com.example.model.TefsirLanguage
 import kotlinx.coroutines.flow.Flow
@@ -92,6 +94,12 @@ class PlanPreferencesRepository(private val context: Context) {
         val ARABIC_FONT_SIZE_SP = floatPreferencesKey("arabic_font_size_sp")
         val TEFSIR_FONT_SIZE_SP = floatPreferencesKey("tefsir_font_size_sp")
         val AUTO_SCROLL_SPEED_LEVEL = intPreferencesKey("auto_scroll_speed_level")
+        val MUSHAF_TYPE = stringPreferencesKey("mushaf_type")
+        val READER_VIEW_UNIT = stringPreferencesKey("reader_view_unit")
+        val SHOW_ARABIC_TEXT = booleanPreferencesKey("show_arabic_text")
+        val SHOW_TRANSLATION_TEXT = booleanPreferencesKey("show_translation_text")
+        val SHOW_TAFSIR_TEXT = booleanPreferencesKey("show_tafsir_text")
+        val TAJWEED_ENABLED = booleanPreferencesKey("tajweed_enabled")
     }
 
     val persistedStateFlow: Flow<PersistedPlanState> = context.khatmFlowDataStore.data.map { prefs ->
@@ -131,7 +139,13 @@ class PlanPreferencesRepository(private val context: Context) {
             }.getOrDefault(ArabicFontOption.AMIRI),
             arabicFontSizeSp = (prefs[Keys.ARABIC_FONT_SIZE_SP] ?: 24f).coerceIn(18f, 36f),
             tefsirFontSizeSp = (prefs[Keys.TEFSIR_FONT_SIZE_SP] ?: 15f).coerceIn(12f, 22f),
-            autoScrollSpeedLevel = (prefs[Keys.AUTO_SCROLL_SPEED_LEVEL] ?: 6).coerceIn(1, 20)
+            autoScrollSpeedLevel = (prefs[Keys.AUTO_SCROLL_SPEED_LEVEL] ?: 6).coerceIn(1, 20),
+            mushafType = MushafType.fromCode(prefs[Keys.MUSHAF_TYPE]),
+            readerViewUnit = ReaderViewUnit.fromName(prefs[Keys.READER_VIEW_UNIT]),
+            showArabicText = prefs[Keys.SHOW_ARABIC_TEXT] ?: true,
+            showTranslationText = prefs[Keys.SHOW_TRANSLATION_TEXT] ?: (readerMode == ReaderDisplayMode.AYAH_CARDS),
+            showTafsirText = prefs[Keys.SHOW_TAFSIR_TEXT] ?: false,
+            tajweedEnabled = prefs[Keys.TAJWEED_ENABLED] ?: false
         )
         val groupKhatm = decodeGroupCircle(prefs[Keys.GROUP_KHATM_JSON])
         val realTodayIso = DateHelper.todayIso()
@@ -291,6 +305,12 @@ class PlanPreferencesRepository(private val context: Context) {
         prefs[Keys.ARABIC_FONT_SIZE_SP] = settings.arabicFontSizeSp.coerceIn(18f, 36f)
         prefs[Keys.TEFSIR_FONT_SIZE_SP] = settings.tefsirFontSizeSp.coerceIn(12f, 22f)
         prefs[Keys.AUTO_SCROLL_SPEED_LEVEL] = settings.autoScrollSpeedLevel.coerceIn(1, 20)
+        prefs[Keys.MUSHAF_TYPE] = settings.mushafType.code
+        prefs[Keys.READER_VIEW_UNIT] = settings.readerViewUnit.name
+        prefs[Keys.SHOW_ARABIC_TEXT] = settings.showArabicText
+        prefs[Keys.SHOW_TRANSLATION_TEXT] = settings.showTranslationText
+        prefs[Keys.SHOW_TAFSIR_TEXT] = settings.showTafsirText
+        prefs[Keys.TAJWEED_ENABLED] = settings.tajweedEnabled
     }
 
     private fun writePlanToPrefs(

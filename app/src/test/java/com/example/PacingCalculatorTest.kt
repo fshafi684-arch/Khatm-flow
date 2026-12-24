@@ -804,4 +804,124 @@ class PacingCalculatorTest {
         assertEquals(50, snapshot.offlineSurahs("noreen").size)
         assertEquals(setOf(18), snapshot.downloadedSurahs("noreen"))
     }
+
+    @Test
+    fun tajweedHelper_preservesExactArabicTextAndProducesRealRuleSpans() {
+        val sampleAyah = "أَرَءَيْتَ ٱلَّذِى يُكَذِّبُ بِٱلدِّينِ فَوَيْلٌ لِّلْمُصَلِّينَ ٱلَّذِينَ هُمْ عَن صَلَاتِهِمْ سَاهُونَ ٱلَّذِينَ هُمْ يُرَآءُونَ"
+        val lightAnnotated = com.example.ui.TajweedHelper.annotateTajweed(sampleAyah, isDark = false)
+        val darkAnnotated = com.example.ui.TajweedHelper.annotateTajweed(sampleAyah, isDark = true)
+
+        assertEquals(sampleAyah, lightAnnotated.text)
+        assertEquals(sampleAyah, darkAnnotated.text)
+        assertTrue("Expected Tajweed color spans on Surah Al-Ma'un text", lightAnnotated.spanStyles.isNotEmpty())
+        assertEquals(lightAnnotated.spanStyles.size, darkAnnotated.spanStyles.size)
+
+        // Verify Ghunnah / Qalqalah / Madd / Waqf rules trigger on authentic Arabic examples
+        val qalqalahSample = "لَمْ يَلِدْ وَلَمْ يُولَدْ ۚ إِنَّ شَانِئَكَ"
+        val qAnnotated = com.example.ui.TajweedHelper.annotateTajweed(qalqalahSample, isDark = false)
+        assertEquals(qalqalahSample, qAnnotated.text)
+        assertTrue("Expected >= 4 Tajweed spans (2 Qalqalah + Waqf + Ghunnah), got ${qAnnotated.spanStyles.size}", qAnnotated.spanStyles.size >= 4)
+    }
+
+    @Test
+    fun mushafType_hizbBoundaries_andBackupRoundTrip_workCorrectly() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val index = context.assets.open(com.example.data.BundledQuranRepository.ASSET_NAME).use {
+            com.example.data.BundledQuranRepository.parseJsonStream(it)
+        }
+
+        // Hizb 1..60 start pages must be strictly non-decreasing within 1..604
+        var prev = 0
+        for (hizb in 1..60) {
+            val start = index.startPageForHizb(hizb)
+            assertTrue("Hizb $hizb start $start out of bounds", start in 1..604)
+            assertTrue("Hizb $hizb start $start < prev $prev", start >= prev)
+            assertEquals(hizb, index.hizbForPage(start).coerceIn(1, 60))
+            prev = start
+        }
+        assertEquals(1, index.startPageForHizb(1))
+        assertEquals(1, index.hizbForPage(1))
+        assertEquals(60, index.hizbForPage(604))
+
+        // Backup round-trip for new settings
+        val backup = com.example.domain.KhatmFlowBackupData(
+            plan = PacingCalculator.createDemoPlan("2026-12-16"),
+            groupKhatm = com.example.domain.BackupAndGroupHelper.defaultSampleGroupCircle(),
+            settings = com.example.model.AppSettings(
+                mushafType = com.example.model.MushafType.MADANI_TAJWEED,
+                readerViewUnit = com.example.model.ReaderViewUnit.HIZB,
+                showArabicText = true,
+                showTranslationText = true,
+                showTafsirText = true,
+                tajweedEnabled = true
+            ),
+            simulatedDayOffset = 0
+        )
+        val json = com.example.domain.BackupAndGroupHelper.exportToJson(backup)
+        val restored = com.example.domain.BackupAndGroupHelper.importFromJson(json).getOrThrow()
+        assertEquals(com.example.model.MushafType.MADANI_TAJWEED, restored.settings.mushafType)
+        assertEquals(com.example.model.ReaderViewUnit.HIZB, restored.settings.readerViewUnit)
+        assertTrue(restored.settings.showArabicText)
+        assertTrue(restored.settings.showTranslationText)
+        assertTrue(restored.settings.showTafsirText)
+        assertTrue(restored.settings.tajweedEnabled)
+    }
+
+    @Test
+    fun allEightMushafEditions_urlsPreviewsAndMapping_workCorrectly() {
+        val entries = com.example.model.MushafType.entries
+        assertEquals(8, entries.size)
+        assertEquals(8, entries.map { it.code }.distinct().size)
+
+        entries.forEach { edition ->
+            assertTrue("Blank displayName for ${edition.code}", edition.displayName.isNotBlank())
+            assertTrue("Blank subtitle for ${edition.code}", edition.subtitle.isNotBlank())
+            assertTrue("Invalid totalPages for ${edition.code}", edition.totalPages in 500..610)
+            if (edition == com.example.model.MushafType.UNICODE_TEXT) {
+                assertFalse(edition.isScannedEdition)
+                assertEquals(null, edition.pageUrlFor(1))
+                assertEquals(null, com.example.ui.mushafPreviewDrawableFor(edition))
+            } else {
+                assertTrue("Expected scanned edition: ${edition.code}", edition.isScannedEdition)
+                val firstUrl = edition.pageUrlFor(1)
+                val lastUrl = edition.pageUrlFor(edition.totalPages)
+                assertTrue("Expected https first URL for ${edition.code}: $firstUrl", firstUrl?.startsWith("https://") == true)
+                assertTrue("Expected https last URL for ${edition.code}: $lastUrl", lastUrl?.startsWith("https://") == true)
+                assertTrue("Expected bundled preview drawable for ${edition.code}", com.example.ui.mushafPreviewDrawableFor(edition) != null)
+            }
+
+            // Bounds checks for madani <-> edition page mapping
+            assertEquals(1, edition.mapFromMadaniPage(1))
+            assertEquals(edition.totalPages, edition.mapFromMadaniPage(604))
+            assertEquals(1, edition.mapToMadaniPage(1))
+            assertEquals(604, edition.mapToMadaniPage(edition.totalPages))
+            for (madani in listOf(1, 20, 150, 293, 450, 604)) {
+                val mapped = edition.mapFromMadaniPage(madani)
+                assertTrue("Mapped $mapped out of bounds for ${edition.code}", mapped in 1..edition.totalPages)
+                val back = edition.mapToMadaniPage(mapped)
+                assertTrue("Reverse mapped $back out of bounds for ${edition.code}", back in 1..604)
+            }
+        }
+
+        // IndoPak v2 release serves 548 pages numbered 002.webp..549.webp
+        assertTrue(com.example.model.MushafType.INDOPAK_NASKH.pageUrlFor(1)!!.endsWith("/002.webp"))
+        assertTrue(com.example.model.MushafType.INDOPAK_NASKH.pageUrlFor(548)!!.endsWith("/549.webp"))
+
+        // Shemerly has 522 pages on Archive.org
+        assertEquals(522, com.example.model.MushafType.SHEMERLY.totalPages)
+        assertTrue(com.example.model.MushafType.SHEMERLY.pageUrlFor(522)!!.endsWith("/522.png"))
+
+        // Backup round-trips for newly added Warsh and Qaloon riwayas
+        listOf(com.example.model.MushafType.WARSH, com.example.model.MushafType.QALOON).forEach { riwaya ->
+            val backup = com.example.domain.KhatmFlowBackupData(
+                plan = PacingCalculator.createDemoPlan("2026-12-16"),
+                groupKhatm = com.example.domain.BackupAndGroupHelper.defaultSampleGroupCircle(),
+                settings = com.example.model.AppSettings(mushafType = riwaya),
+                simulatedDayOffset = 0
+            )
+            val json = com.example.domain.BackupAndGroupHelper.exportToJson(backup)
+            val restored = com.example.domain.BackupAndGroupHelper.importFromJson(json).getOrThrow()
+            assertEquals(riwaya, restored.settings.mushafType)
+        }
+    }
 }

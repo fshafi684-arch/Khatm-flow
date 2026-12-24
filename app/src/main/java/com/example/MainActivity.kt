@@ -114,12 +114,15 @@ class MainActivity : ComponentActivity() {
             val quranIndex by viewModel.quranIndex.collectAsStateWithLifecycle()
             val tefsirState by viewModel.tefsirState.collectAsStateWithLifecycle()
             val verifiedMadaniPages by viewModel.verifiedMadaniPages.collectAsStateWithLifecycle()
+            val mushafCachedCounts by viewModel.mushafCachedCounts.collectAsStateWithLifecycle()
+            val mushafDownloadProgress by viewModel.mushafDownloadProgress.collectAsStateWithLifecycle()
             val audioPlaybackState by audioViewModel.playbackState.collectAsStateWithLifecycle()
             val audioDownloadState by audioViewModel.downloadState.collectAsStateWithLifecycle()
             var showResetDialog by remember { mutableStateOf(false) }
             var showSettingsDialog by remember { mutableStateOf(false) }
             var showLanguageDialog by remember { mutableStateOf(false) }
             var showAudioManagerSheet by remember { mutableStateOf(false) }
+            var showSelectMushafFromSettings by remember { mutableStateOf(false) }
             val snackbarHostState = remember { SnackbarHostState() }
             val coroutineScope = rememberCoroutineScope()
             val context = LocalContext.current
@@ -588,6 +591,7 @@ class MainActivity : ComponentActivity() {
                         onToggleDarkMode = viewModel::setDarkMode,
                         onSetReaderDisplayMode = viewModel::setReaderDisplayMode,
                         onSetMushafPageTint = viewModel::setMushafPageTint,
+                        onOpenSelectMushaf = { showSelectMushafFromSettings = true },
                         tefsirState = tefsirState,
                         onSelectTefsirLanguage = { lang ->
                             viewModel.setTefsirLanguage(lang, showMessage)
@@ -632,6 +636,12 @@ class MainActivity : ComponentActivity() {
                         readerState = activeReader,
                         quranIndex = quranIndex,
                         readerDisplayMode = uiState.settings.readerDisplayMode,
+                        mushafType = uiState.settings.mushafType,
+                        readerViewUnit = uiState.settings.readerViewUnit,
+                        showArabicText = uiState.settings.showArabicText,
+                        showTranslationText = uiState.settings.showTranslationText,
+                        showTafsirText = uiState.settings.showTafsirText,
+                        tajweedEnabled = uiState.settings.tajweedEnabled,
                         mushafZoomScale = uiState.settings.mushafZoomScale,
                         mushafPageTint = uiState.settings.mushafPageTint,
                         tefsirLanguage = uiState.settings.tefsirLanguage,
@@ -643,12 +653,31 @@ class MainActivity : ComponentActivity() {
                         verifiedMadaniPages = verifiedMadaniPages,
                         playbackState = audioPlaybackState,
                         downloadState = audioDownloadState,
+                        mushafPageRepository = viewModel.mushafPageRepository,
+                        mushafCachedCounts = mushafCachedCounts,
+                        mushafDownloadProgress = mushafDownloadProgress,
                         onSetReaderDisplayMode = { mode ->
                             viewModel.setReaderDisplayMode(mode)
                             if (mode == com.example.model.ReaderDisplayMode.AYAH_CARDS) {
                                 viewModel.ensureTefsirLoaded(uiState.settings.tefsirLanguage)
                             }
                         },
+                        onSetMushafType = viewModel::setMushafType,
+                        onDownloadJuzMushaf = { edition, juz ->
+                            viewModel.downloadJuzMushafPages(edition, juz, showMessage)
+                        },
+                        onDownloadAllMushaf = { edition ->
+                            viewModel.downloadAllMushafPages(edition, showMessage)
+                        },
+                        onCancelMushafDownload = viewModel::cancelMushafDownload,
+                        onClearMushafCache = { edition ->
+                            viewModel.clearMushafCache(edition, showMessage)
+                        },
+                        onSetReaderViewUnit = viewModel::setReaderViewUnit,
+                        onToggleArabicText = viewModel::setShowArabicText,
+                        onToggleTranslationText = viewModel::setShowTranslationText,
+                        onToggleTafsirText = viewModel::setShowTafsirText,
+                        onToggleTajweed = viewModel::setTajweedEnabled,
                         onSetMushafZoomScale = viewModel::setMushafZoomScale,
                         onSetMushafPageTint = viewModel::setMushafPageTint,
                         onSelectTefsirLanguage = { lang ->
@@ -723,6 +752,26 @@ class MainActivity : ComponentActivity() {
                             audioViewModel.deleteAllForReciter(reciterId, showMessage)
                         },
                         onDismiss = { showAudioManagerSheet = false }
+                    )
+                }
+
+                if (showSelectMushafFromSettings) {
+                    com.example.ui.SelectMushafSheet(
+                        currentMushafType = uiState.settings.mushafType,
+                        isDark = uiState.settings.darkModeEnabled,
+                        cachedCounts = mushafCachedCounts,
+                        downloadProgress = mushafDownloadProgress,
+                        onDownloadAll = { edition ->
+                            viewModel.downloadAllMushafPages(edition, showMessage)
+                        },
+                        onClearCache = { edition ->
+                            viewModel.clearMushafCache(edition, showMessage)
+                        },
+                        onSave = { selected ->
+                            viewModel.setMushafType(selected)
+                            showMessage("Mushaf set to ${selected.displayName}")
+                        },
+                        onDismiss = { showSelectMushafFromSettings = false }
                     )
                 }
 

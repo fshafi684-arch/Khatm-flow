@@ -7,8 +7,10 @@ import com.example.model.GroupJuzClaim
 import com.example.model.GroupKhatmCircle
 import com.example.model.ArabicFontOption
 import com.example.model.MushafPageTint
+import com.example.model.MushafType
 import com.example.model.PrayerSlot
 import com.example.model.ReaderDisplayMode
+import com.example.model.ReaderViewUnit
 import com.example.model.ReadingPlan
 import com.example.model.TefsirLanguage
 import org.json.JSONArray
@@ -102,6 +104,12 @@ object BackupAndGroupHelper {
             put("arabicFontSizeSp", backup.settings.arabicFontSizeSp.toDouble())
             put("tefsirFontSizeSp", backup.settings.tefsirFontSizeSp.toDouble())
             put("autoScrollSpeedLevel", backup.settings.autoScrollSpeedLevel)
+            put("mushafType", backup.settings.mushafType.code)
+            put("readerViewUnit", backup.settings.readerViewUnit.name)
+            put("showArabicText", backup.settings.showArabicText)
+            put("showTranslationText", backup.settings.showTranslationText)
+            put("showTafsirText", backup.settings.showTafsirText)
+            put("tajweedEnabled", backup.settings.tajweedEnabled)
         }
         root.put("settings", settingsJson)
 
@@ -172,7 +180,13 @@ object BackupAndGroupHelper {
             }.getOrDefault(ArabicFontOption.AMIRI),
             arabicFontSizeSp = (settingsObj?.optDouble("arabicFontSizeSp", 24.0)?.toFloat() ?: 24f).coerceIn(18f, 36f),
             tefsirFontSizeSp = (settingsObj?.optDouble("tefsirFontSizeSp", 15.0)?.toFloat() ?: 15f).coerceIn(12f, 22f),
-            autoScrollSpeedLevel = (settingsObj?.optInt("autoScrollSpeedLevel", 6) ?: 6).coerceIn(1, 20)
+            autoScrollSpeedLevel = (settingsObj?.optInt("autoScrollSpeedLevel", 6) ?: 6).coerceIn(1, 20),
+            mushafType = MushafType.fromCode(settingsObj?.optString("mushafType", MushafType.UNICODE_TEXT.code)),
+            readerViewUnit = ReaderViewUnit.fromName(settingsObj?.optString("readerViewUnit", ReaderViewUnit.PAGE.name)),
+            showArabicText = settingsObj?.optBoolean("showArabicText", true) ?: true,
+            showTranslationText = settingsObj?.optBoolean("showTranslationText", false) ?: false,
+            showTafsirText = settingsObj?.optBoolean("showTafsirText", false) ?: false,
+            tajweedEnabled = settingsObj?.optBoolean("tajweedEnabled", false) ?: false
         )
 
         val groupObj = root.optJSONObject("groupKhatm")

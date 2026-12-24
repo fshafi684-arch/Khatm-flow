@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,23 +82,36 @@ import com.example.ui.theme.arabicFontFamilyFor
 import kotlin.math.roundToInt
 
 /**
- * Clean monochrome Display & Tefsir options menu inspired by the user's reference layout.
- * Controls Mushaf vs Tefsir mode, Tefsir language (with offline download trigger),
- * bundled Arabic font selection, font size sliders, and neutral page surface tint.
+ * Right-side overlay Reader Display Drawer matching the user's reference screenshot:
+ * - Slides over the live Mushaf surface with a translucent scrim so font, Tajweed,
+ *   Mushaf edition, and content layer changes preview immediately behind the drawer.
+ * - Omits fundraising cards and unbacked Word-by-Word toggles so every control works offline.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DisplayOptionsMenuSheet(
-    readerDisplayMode: ReaderDisplayMode,
+fun ReaderDisplayDrawer(
+    visible: Boolean,
+    readerViewUnit: com.example.model.ReaderViewUnit,
+    showArabicText: Boolean,
+    showTranslationText: Boolean,
+    showTafsirText: Boolean,
+    tajweedEnabled: Boolean,
+    mushafType: com.example.model.MushafType,
+    mushafCachedCounts: Map<String, Int> = emptyMap(),
     tefsirLanguage: TefsirLanguage,
     tefsirState: TefsirStoreState,
     arabicFont: ArabicFontOption,
     arabicFontSizeSp: Float,
     tefsirFontSizeSp: Float,
     mushafPageTint: MushafPageTint,
-    onSetReaderDisplayMode: (ReaderDisplayMode) -> Unit,
+    onSetReaderViewUnit: (com.example.model.ReaderViewUnit) -> Unit,
+    onToggleArabicText: (Boolean) -> Unit,
+    onToggleTranslationText: (Boolean) -> Unit,
+    onToggleTafsirText: (Boolean) -> Unit,
+    onToggleTajweed: (Boolean) -> Unit,
     onSelectTefsirLanguage: (TefsirLanguage) -> Unit,
     onDownloadTefsirLanguage: (TefsirLanguage) -> Unit,
+    onOpenSelectMushaf: () -> Unit,
+    onOpenTajweedRules: () -> Unit,
     onSelectArabicFont: (ArabicFontOption) -> Unit,
     onSetArabicFontSizeSp: (Float) -> Unit,
     onSetTefsirFontSizeSp: (Float) -> Unit,
@@ -103,208 +120,376 @@ fun DisplayOptionsMenuSheet(
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val accentGreen = Color(0xFF2E7D4F)
     val neutralBg = MaterialTheme.colorScheme.surface
     val neutralInk = MaterialTheme.colorScheme.onSurface
     val neutralMuted = MaterialTheme.colorScheme.onSurfaceVariant
     val neutralDivider = MaterialTheme.colorScheme.outlineVariant
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = neutralBg,
-        contentColor = neutralInk
+    var showTafsirPicker by remember { mutableStateOf(false) }
+    var showFontPicker by remember { mutableStateOf(false) }
+
+    val activeTextLayerCount =
+        (if (showArabicText) 1 else 0) +
+            (if (showTranslationText) 1 else 0) +
+            (if (showTafsirText) 1 else 0)
+    val effectiveTajweed = tajweedEnabled || mushafType.enablesTajweedByDefault
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.fadeOut()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        androidx.activity.compose.BackHandler(enabled = visible, onBack = onDismiss)
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Scrim over live Mushaf page
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.36f))
+                    .clickable(onClick = onDismiss)
+                    .testTag("display_drawer_scrim")
+            )
+
+            // Right-side drawer panel
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxWidth(0.84f)
+                    .widthIn(max = 360.dp)
+                    .fillMaxHeight()
+                    .testTag("reader_display_drawer"),
+                color = neutralBg,
+                contentColor = neutralInk,
+                shadowElevation = 12.dp
             ) {
-                Text(
-                    text = strings.displayOptionsTitle,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = neutralInk
-                )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("display_menu_close_button")
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = strings.actionClose,
-                        tint = neutralInk
-                    )
-                }
-            }
-
-            // View Mode (Mushaf / Tefsir)
-            Text(
-                text = strings.displayViewSection,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = neutralInk
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                MonochromeRadioOption(
-                    label = strings.readerModeMushaf,
-                    selected = readerDisplayMode == ReaderDisplayMode.MUSHAF,
-                    onClick = { onSetReaderDisplayMode(ReaderDisplayMode.MUSHAF) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("display_menu_mode_mushaf")
-                )
-                MonochromeRadioOption(
-                    label = strings.readerModeTefsir,
-                    selected = readerDisplayMode == ReaderDisplayMode.AYAH_CARDS,
-                    onClick = { onSetReaderDisplayMode(ReaderDisplayMode.AYAH_CARDS) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("display_menu_mode_tefsir")
-                )
-            }
-
-            HorizontalDivider(color = neutralDivider)
-
-            // Tefsir Language selector with offline download support
-            Text(
-                text = strings.tefsirLanguageTitle,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = neutralInk
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                TefsirLanguage.entries.forEach { lang ->
-                    val selected = tefsirLanguage == lang
-                    val isDownloaded = lang.isBundledOffline || lang in tefsirState.downloadedLanguages
-                    val isDownloading = lang in tefsirState.downloadingLanguages
-
-                    Surface(
-                        onClick = { onSelectTefsirLanguage(lang) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .testTag("display_tefsir_lang_${lang.code}"),
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) neutralInk.copy(alpha = 0.08f) else Color.Transparent,
-                        border = BorderStroke(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) neutralInk else neutralDivider
-                        )
+                    // Drawer header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        Text(
+                            text = strings.displayOptionsTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = neutralInk
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("display_menu_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = strings.actionClose,
+                                tint = neutralInk
+                            )
+                        }
+                    }
+
+                    // === VIEW SECTION ===
+                    Text(
+                        text = strings.displayViewSection,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = neutralMuted
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            DrawerRadioItem(
+                                label = strings.drawerViewUnitSurah,
+                                selected = readerViewUnit == com.example.model.ReaderViewUnit.SURAH,
+                                accentColor = accentGreen,
+                                onClick = { onSetReaderViewUnit(com.example.model.ReaderViewUnit.SURAH) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("drawer_view_surah")
+                            )
+                            DrawerRadioItem(
+                                label = strings.mushafJumpPageTab,
+                                selected = readerViewUnit == com.example.model.ReaderViewUnit.PAGE,
+                                accentColor = accentGreen,
+                                onClick = { onSetReaderViewUnit(com.example.model.ReaderViewUnit.PAGE) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("drawer_view_page")
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            DrawerRadioItem(
+                                label = strings.mushafJumpJuzTab,
+                                selected = readerViewUnit == com.example.model.ReaderViewUnit.JUZ,
+                                accentColor = accentGreen,
+                                onClick = { onSetReaderViewUnit(com.example.model.ReaderViewUnit.JUZ) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("drawer_view_juz")
+                            )
+                            DrawerRadioItem(
+                                label = strings.drawerViewUnitHizb,
+                                selected = readerViewUnit == com.example.model.ReaderViewUnit.HIZB,
+                                accentColor = accentGreen,
+                                onClick = { onSetReaderViewUnit(com.example.model.ReaderViewUnit.HIZB) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("drawer_view_hizb")
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = neutralDivider)
+
+                    // === CONTENT SECTION ===
+                    Text(
+                        text = strings.drawerContentSection,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = neutralMuted
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            DrawerCheckboxItem(
+                                label = strings.drawerArabicLabel,
+                                checked = showArabicText,
+                                enabled = !showArabicText || activeTextLayerCount > 1,
+                                accentColor = accentGreen,
+                                onCheckedChange = onToggleArabicText,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("drawer_content_arabic")
+                            )
+                            DrawerCheckboxItem(
+                                label = strings.drawerTafsirLabel,
+                                checked = showTafsirText,
+                                enabled = !showTafsirText || activeTextLayerCount > 1,
+                                accentColor = accentGreen,
+                                onCheckedChange = onToggleTafsirText,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("drawer_content_tafsir")
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            DrawerCheckboxItem(
+                                label = strings.drawerTranslationLabel,
+                                checked = showTranslationText,
+                                enabled = !showTranslationText || activeTextLayerCount > 1,
+                                accentColor = accentGreen,
+                                onCheckedChange = onToggleTranslationText,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("drawer_content_translation")
+                            )
+                            DrawerCheckboxItem(
+                                label = strings.drawerTajweedLabel,
+                                checked = effectiveTajweed,
+                                enabled = true,
+                                accentColor = accentGreen,
+                                onCheckedChange = onToggleTajweed,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("drawer_content_tajweed")
+                            )
+                        }
+                    }
+
+                    // Translations row
+                    DrawerActionRow(
+                        title = strings.drawerTranslationsTitle,
+                        subtitle = if (showTranslationText) "1 Selected • Saheeh International" else "Off • Saheeh International",
+                        onClick = {
+                            onToggleTranslationText(!showTranslationText || activeTextLayerCount == 1)
+                        },
+                        modifier = Modifier.testTag("drawer_row_translations")
+                    )
+
+                    // Tafsir expandable row
+                    DrawerActionRow(
+                        title = strings.drawerTafsirLabel,
+                        subtitle = tefsirLanguage.displayName,
+                        trailingIcon = Icons.Filled.ArrowDropDown,
+                        onClick = { showTafsirPicker = !showTafsirPicker },
+                        modifier = Modifier.testTag("drawer_row_tafsir")
+                    )
+                    androidx.compose.animation.AnimatedVisibility(visible = showTafsirPicker) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .padding(start = 6.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (selected) {
-                                        Icons.Filled.RadioButtonChecked
-                                    } else {
-                                        Icons.Filled.RadioButtonUnchecked
-                                    },
-                                    contentDescription = null,
-                                    tint = if (selected) neutralInk else neutralMuted,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = lang.displayName,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                        ),
-                                        color = neutralInk,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = lang.attribution,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = neutralMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            TefsirLanguage.entries.forEach { lang ->
+                                val selected = tefsirLanguage == lang
+                                val isDownloaded = lang.isBundledOffline || lang in tefsirState.downloadedLanguages
+                                val isDownloading = lang in tefsirState.downloadingLanguages
 
-                            when {
-                                isDownloading -> {
+                                Surface(
+                                    onClick = {
+                                        onSelectTefsirLanguage(lang)
+                                        if (!showTafsirText) onToggleTafsirText(true)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) accentGreen.copy(alpha = 0.08f) else Color.Transparent,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) accentGreen else neutralDivider
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("display_tefsir_lang_${lang.code}")
+                                ) {
                                     Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                            color = neutralInk
-                                        )
-                                        Text(
-                                            text = strings.tefsirDownloading,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = neutralMuted
-                                        )
-                                    }
-                                }
-                                isDownloaded -> {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = neutralInk.copy(alpha = 0.08f)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Check,
-                                                contentDescription = null,
-                                                tint = neutralInk,
-                                                modifier = Modifier.size(12.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = lang.displayName,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                                ),
+                                                color = neutralInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = strings.tefsirSavedOffline,
+                                                text = lang.attribution,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = neutralInk
+                                                color = neutralMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
+                                        }
+                                        when {
+                                            isDownloading -> {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = accentGreen
+                                                )
+                                            }
+                                            isDownloaded -> {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = strings.tefsirSavedOffline,
+                                                    tint = accentGreen,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            else -> {
+                                                OutlinedButton(
+                                                    onClick = { onDownloadTefsirLanguage(lang) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("download_tefsir_${lang.code}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Download,
+                                                        contentDescription = strings.tefsirDownloadOffline,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
-                                else -> {
-                                    OutlinedButton(
-                                        onClick = { onDownloadTefsirLanguage(lang) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        border = BorderStroke(1.dp, neutralInk.copy(alpha = 0.5f)),
+                            }
+                        }
+                    }
+
+                    // Mushaf Type row -> Opens SelectMushafSheet
+                    val mushafSubtitle = if (mushafType.isScannedEdition) {
+                        val cached = mushafCachedCounts[mushafType.code] ?: 0
+                        "${mushafType.displayName} • $cached/${mushafType.totalPages} offline"
+                    } else {
+                        "${mushafType.displayName} • Offline"
+                    }
+                    DrawerActionRow(
+                        title = strings.mushafTypeLabel,
+                        subtitle = mushafSubtitle,
+                        trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        onClick = onOpenSelectMushaf,
+                        modifier = Modifier.testTag("drawer_row_mushaf_type")
+                    )
+
+                    // Tajweed Rules row -> Opens TajweedRulesSheet
+                    DrawerActionRow(
+                        title = strings.tajweedRulesTitle,
+                        subtitle = strings.tajweedRulesSubtitle,
+                        trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        onClick = onOpenTajweedRules,
+                        modifier = Modifier.testTag("drawer_row_tajweed_rules")
+                    )
+
+                    HorizontalDivider(color = neutralDivider)
+
+                    // === FONT SECTION ===
+                    Text(
+                        text = strings.displayFontSection,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = neutralMuted
+                    )
+
+                    DrawerActionRow(
+                        title = strings.arabicFontLabel,
+                        subtitle = arabicFont.displayName,
+                        trailingIcon = Icons.Filled.ArrowDropDown,
+                        onClick = { showFontPicker = !showFontPicker },
+                        modifier = Modifier.testTag("drawer_row_arabic_font")
+                    )
+                    androidx.compose.animation.AnimatedVisibility(visible = showFontPicker) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 6.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ArabicFontOption.entries.forEach { fontOption ->
+                                val selected = arabicFont == fontOption
+                                Surface(
+                                    onClick = { onSelectArabicFont(fontOption) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("display_font_${fontOption.name.lowercase()}"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) accentGreen.copy(alpha = 0.08f) else Color.Transparent,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) accentGreen else neutralDivider
+                                    )
+                                ) {
+                                    Row(
                                         modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("download_tefsir_${lang.code}")
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Download,
-                                            contentDescription = strings.tefsirDownloadOffline,
-                                            tint = neutralInk,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = strings.tefsirDownloadOffline,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = fontOption.displayName,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                            ),
+                                            color = neutralInk
+                                        )
+                                        Text(
+                                            text = fontOption.sampleText,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontFamily = arabicFontFamilyFor(fontOption),
+                                                fontSize = 18.sp
+                                            ),
                                             color = neutralInk
                                         )
                                     }
@@ -312,210 +497,261 @@ fun DisplayOptionsMenuSheet(
                             }
                         }
                     }
-                }
-            }
 
-            HorizontalDivider(color = neutralDivider)
-
-            // Arabic Font Selection
-            Text(
-                text = strings.arabicFontLabel,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = neutralInk
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ArabicFontOption.entries.forEach { fontOption ->
-                    val selected = arabicFont == fontOption
-                    Surface(
-                        onClick = { onSelectArabicFont(fontOption) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .testTag("display_font_${fontOption.name.lowercase()}"),
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) neutralInk.copy(alpha = 0.08f) else Color.Transparent,
-                        border = BorderStroke(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) neutralInk else neutralDivider
+                    // Arabic Font Size Slider
+                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Text(
+                            text = strings.arabicFontSizeLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = neutralInk
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Slider(
+                                value = arabicFontSizeSp.coerceIn(18f, 36f),
+                                onValueChange = onSetArabicFontSizeSp,
+                                valueRange = 18f..36f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = accentGreen,
+                                    activeTrackColor = accentGreen,
+                                    inactiveTrackColor = neutralDivider
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("display_arabic_size_slider")
+                            )
+                            Text(
+                                text = "${arabicFontSizeSp.roundToInt()}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = neutralMuted,
+                                modifier = Modifier.width(26.dp)
+                            )
+                        }
+                    }
+
+                    // Translation / Tafsir Font Size Slider
+                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Text(
+                            text = strings.translationFontSizeLabel,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = neutralInk
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Slider(
+                                value = tefsirFontSizeSp.coerceIn(12f, 22f),
+                                onValueChange = onSetTefsirFontSizeSp,
+                                valueRange = 12f..22f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = accentGreen,
+                                    activeTrackColor = accentGreen,
+                                    inactiveTrackColor = neutralDivider
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("display_tefsir_size_slider")
+                            )
+                            Text(
+                                text = "${tefsirFontSizeSp.roundToInt()}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = neutralMuted,
+                                modifier = Modifier.width(26.dp)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = neutralDivider)
+
+                    // Compact Page Surface Tint selector
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        listOf(
+                            MushafPageTint.PARCHMENT to strings.mushafTintParchment,
+                            MushafPageTint.SEPIA to strings.mushafTintSepia,
+                            MushafPageTint.NIGHT to strings.mushafTintNight
+                        ).forEach { (tint, label) ->
+                            val selected = mushafPageTint == tint
+                            Surface(
+                                onClick = { onSetMushafPageTint(tint) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("display_tint_${tint.name.lowercase()}"),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) neutralInk else Color.Transparent,
+                                border = BorderStroke(1.dp, if (selected) neutralInk else neutralDivider)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) neutralBg else neutralInk
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Settings row
+                    if (onOpenSettings != null) {
+                        HorizontalDivider(color = neutralDivider)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    onDismiss()
+                                    onOpenSettings()
+                                }
+                                .padding(horizontal = 4.dp, vertical = 6.dp)
+                                .testTag("drawer_open_settings_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (selected) {
-                                        Icons.Filled.CheckCircle
-                                    } else {
-                                        Icons.Filled.RadioButtonUnchecked
-                                    },
-                                    contentDescription = null,
-                                    tint = if (selected) neutralInk else neutralMuted,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Text(
-                                    text = fontOption.displayName,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                    ),
-                                    color = neutralInk
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = null,
+                                tint = accentGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
                             Text(
-                                text = fontOption.sampleText,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = arabicFontFamilyFor(fontOption),
-                                    fontSize = 20.sp
-                                ),
-                                color = neutralInk
+                                text = strings.settingsTitle,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = accentGreen
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
             }
+        }
+    }
+}
 
-            HorizontalDivider(color = neutralDivider)
+@Composable
+private fun DrawerRadioItem(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = if (selected) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
 
-            // Font Size Sliders
+@Composable
+private fun DrawerCheckboxItem(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    accentColor: Color,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        androidx.compose.material3.Checkbox(
+            checked = checked,
+            onCheckedChange = if (enabled) onCheckedChange else null,
+            enabled = enabled,
+            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                checkedColor = accentColor,
+                checkmarkColor = Color.White
+            ),
+            modifier = Modifier.size(28.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontWeight = if (checked) FontWeight.Medium else FontWeight.Normal
+            ),
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun DrawerActionRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    trailingIcon: ImageVector? = null,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
             Text(
-                text = strings.displayFontSection,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = neutralInk
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.arabicFontSizeLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = neutralInk
-                    )
-                    Text(
-                        text = "${arabicFontSizeSp.roundToInt()}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = neutralMuted
-                    )
-                }
-                Slider(
-                    value = arabicFontSizeSp.coerceIn(18f, 36f),
-                    onValueChange = onSetArabicFontSizeSp,
-                    valueRange = 18f..36f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = neutralInk,
-                        activeTrackColor = neutralInk,
-                        inactiveTrackColor = neutralDivider
-                    ),
-                    modifier = Modifier.testTag("display_arabic_size_slider")
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.tefsirFontSizeLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = neutralInk
-                    )
-                    Text(
-                        text = "${tefsirFontSizeSp.roundToInt()}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = neutralMuted
-                    )
-                }
-                Slider(
-                    value = tefsirFontSizeSp.coerceIn(12f, 22f),
-                    onValueChange = onSetTefsirFontSizeSp,
-                    valueRange = 12f..22f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = neutralInk,
-                        activeTrackColor = neutralInk,
-                        inactiveTrackColor = neutralDivider
-                    ),
-                    modifier = Modifier.testTag("display_tefsir_size_slider")
-                )
-            }
-
-            HorizontalDivider(color = neutralDivider)
-
-            // Monochrome Surface Tint
             Text(
-                text = strings.audioReaderDefaultTint,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = neutralInk
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    MushafPageTint.PARCHMENT to strings.mushafTintParchment,
-                    MushafPageTint.SEPIA to strings.mushafTintSepia,
-                    MushafPageTint.NIGHT to strings.mushafTintNight
-                ).forEach { (tint, label) ->
-                    val selected = mushafPageTint == tint
-                    Surface(
-                        onClick = { onSetMushafPageTint(tint) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("display_tint_${tint.name.lowercase()}"),
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) neutralInk else Color.Transparent,
-                        border = BorderStroke(1.dp, if (selected) neutralInk else neutralDivider)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) neutralBg else neutralInk
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (onOpenSettings != null) {
-                HorizontalDivider(color = neutralDivider)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable {
-                            onDismiss()
-                            onOpenSettings()
-                        }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Settings,
-                        contentDescription = null,
-                        tint = neutralInk,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = strings.settingsTitle,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = neutralInk
-                    )
-                }
-            }
+        }
+        if (trailingIcon != null) {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

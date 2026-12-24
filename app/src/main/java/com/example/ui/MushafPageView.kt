@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -63,8 +65,10 @@ import com.example.data.TefsirRepository
 import com.example.domain.QuranSpotCheckCatalog
 import com.example.model.ArabicFontOption
 import com.example.model.MushafPageTint
+import com.example.model.MushafType
 import com.example.model.QuranAyahItem
 import com.example.model.QuranPageContent
+import com.example.model.ReaderViewUnit
 import com.example.model.TefsirLanguage
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.arabicFontFamilyFor
@@ -174,15 +178,17 @@ private fun buildMushafBlocks(ayahs: List<QuranAyahItem>): List<MushafBlock> {
 fun MushafPageDividerBanner(
     madaniPage: Int,
     juzNumber: Int,
+    hizbNumber: Int = 1,
+    viewUnit: ReaderViewUnit = ReaderViewUnit.PAGE,
     showJuzPrefix: Boolean,
     palette: MushafPalette,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
-    val label = if (showJuzPrefix) {
-        "${strings.juzWord} $juzNumber : ${strings.pageSingular} $madaniPage"
-    } else {
-        "${strings.pageSingular} $madaniPage"
+    val label = when {
+        viewUnit == ReaderViewUnit.HIZB -> "${strings.drawerViewUnitHizb} $hizbNumber • ${strings.juzWord} $juzNumber : ${strings.pageSingular} $madaniPage"
+        showJuzPrefix || viewUnit == ReaderViewUnit.JUZ -> "${strings.juzWord} $juzNumber : ${strings.pageSingular} $madaniPage"
+        else -> "${strings.pageSingular} $madaniPage"
     }
     Box(
         modifier = modifier
@@ -204,23 +210,56 @@ fun MushafPageDividerBanner(
 }
 
 /**
- * Continuous monochrome Mushaf page item rendered inside the vertical LazyColumn.
- * Uses pure monochrome ink, centered Surah number circle + title/subtitle + Bismillah,
- * and inline circular verse number badges.
+ * Continuous Mushaf page item rendered inside the vertical LazyColumn.
+ * Adapts to the selected MushafType edition (minimal Unicode Text vs framed Classic Madani,
+ * IndoPak Naskh, Madani Tajweed emerald, Madani 1440 teal, or Shemerly amber) and optionally
+ * highlights Tajweed rules live from the bundled Uthmani text.
  */
 @Composable
 fun ContinuousMushafPageItem(
     content: QuranPageContent,
     madaniPage: Int,
     juzNumber: Int,
+    hizbNumber: Int = 1,
+    viewUnit: ReaderViewUnit = ReaderViewUnit.PAGE,
     showJuzInBanner: Boolean,
     palette: MushafPalette,
+    mushafType: MushafType = MushafType.UNICODE_TEXT,
+    tajweedEnabled: Boolean = false,
+    isDark: Boolean = false,
     arabicFont: ArabicFontOption,
     effectiveArabicSizeSp: Float,
     modifier: Modifier = Modifier
 ) {
     val blocks = remember(content.pageNumber, content.ayahs) { buildMushafBlocks(content.ayahs) }
     val fontFamily = remember(arabicFont) { arabicFontFamilyFor(arabicFont) }
+    val visuals = remember(mushafType, isDark) { mushafEditionVisualsFor(mushafType, isDark) }
+    val applyTajweed = tajweedEnabled || mushafType.enablesTajweedByDefault
+    val outerFrameModifier = remember(visuals) {
+        if (visuals.hasOuterFrame) {
+            Modifier
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .border(
+                    width = if (visuals.usesDoubleFrame) 2.dp else 1.2.dp,
+                    color = visuals.pageFrameColor,
+                    shape = RoundedCornerShape(6.dp)
+                )
+                .padding(if (visuals.usesDoubleFrame) 3.dp else 0.dp)
+                .then(
+                    if (visuals.usesDoubleFrame) {
+                        Modifier.border(
+                            width = 0.8.dp,
+                            color = visuals.pageFrameColor.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(4.dp)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        } else {
+            Modifier
+        }
+    }
 
     Column(
         modifier = modifier
@@ -230,6 +269,8 @@ fun ContinuousMushafPageItem(
         MushafPageDividerBanner(
             madaniPage = madaniPage,
             juzNumber = juzNumber,
+            hizbNumber = hizbNumber,
+            viewUnit = viewUnit,
             showJuzPrefix = showJuzInBanner,
             palette = palette
         )
@@ -237,7 +278,8 @@ fun ContinuousMushafPageItem(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 18.dp),
+                .then(outerFrameModifier)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -247,6 +289,7 @@ fun ContinuousMushafPageItem(
                         MonochromeSurahHeader(
                             block = block,
                             palette = palette,
+                            visuals = visuals,
                             fontFamily = fontFamily,
                             effectiveArabicSizeSp = effectiveArabicSizeSp
                         )
@@ -256,6 +299,9 @@ fun ContinuousMushafPageItem(
                         MonochromeContinuousAyahText(
                             ayahs = block.ayahs,
                             palette = palette,
+                            visuals = visuals,
+                            applyTajweed = applyTajweed,
+                            isDark = isDark,
                             fontFamily = fontFamily,
                             fontSizeSp = effectiveArabicSizeSp,
                             centered = isFatihaCenter
@@ -277,8 +323,16 @@ fun ContinuousTefsirPageItem(
     content: QuranPageContent,
     madaniPage: Int,
     juzNumber: Int,
+    hizbNumber: Int = 1,
+    viewUnit: ReaderViewUnit = ReaderViewUnit.PAGE,
     showJuzInBanner: Boolean,
     palette: MushafPalette,
+    mushafType: MushafType = MushafType.UNICODE_TEXT,
+    showArabicText: Boolean = true,
+    showTranslationText: Boolean = true,
+    showTafsirText: Boolean = false,
+    tajweedEnabled: Boolean = false,
+    isDark: Boolean = false,
     arabicFont: ArabicFontOption,
     effectiveArabicSizeSp: Float,
     tefsirLanguage: TefsirLanguage,
@@ -289,6 +343,8 @@ fun ContinuousTefsirPageItem(
 ) {
     val strings = LocalAppStrings.current
     val fontFamily = remember(arabicFont) { arabicFontFamilyFor(arabicFont) }
+    val visuals = remember(mushafType, isDark) { mushafEditionVisualsFor(mushafType, isDark) }
+    val applyTajweed = tajweedEnabled || mushafType.enablesTajweedByDefault
     val tefsirIsRtl = tefsirLanguage == TefsirLanguage.ARABIC_MUYASSAR
 
     Column(
@@ -299,6 +355,8 @@ fun ContinuousTefsirPageItem(
         MushafPageDividerBanner(
             madaniPage = madaniPage,
             juzNumber = juzNumber,
+            hizbNumber = hizbNumber,
+            viewUnit = viewUnit,
             showJuzPrefix = showJuzInBanner,
             palette = palette
         )
@@ -316,9 +374,10 @@ fun ContinuousTefsirPageItem(
                             surahNumber = ayah.surahNumber,
                             arabicName = ayah.surahArabicName,
                             englishName = ayah.surahEnglishName,
-                            showBismillah = ayah.surahNumber != 1 && ayah.surahNumber != 9
+                            showBismillah = showArabicText && ayah.surahNumber != 1 && ayah.surahNumber != 9
                         ),
                         palette = palette,
+                        visuals = visuals,
                         fontFamily = fontFamily,
                         effectiveArabicSizeSp = effectiveArabicSizeSp
                     )
@@ -328,6 +387,8 @@ fun ContinuousTefsirPageItem(
                     TefsirLanguage.ENGLISH -> ayah.englishText
                     else -> tefsirMap?.get(TefsirRepository.key(ayah.surahNumber, ayah.numberInSurah))
                 }
+                val avoidDuplicateEnglish =
+                    showTranslationText && showTafsirText && tefsirLanguage == TefsirLanguage.ENGLISH
 
                 Column(
                     modifier = Modifier
@@ -342,13 +403,14 @@ fun ContinuousTefsirPageItem(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = palette.verseBadgeBackground
+                            color = visuals.verseMarkerBg,
+                            border = BorderStroke(0.8.dp, visuals.verseMarkerBorder.copy(alpha = 0.6f))
                         ) {
                             Text(
                                 text = "${ayah.surahNumber}:${ayah.numberInSurah}",
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = palette.verseBadgeText
+                                color = visuals.verseMarkerText
                             )
                         }
                         Text(
@@ -358,44 +420,68 @@ fun ContinuousTefsirPageItem(
                         )
                     }
 
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    if (showArabicText) {
+                        val arabicAnnotated = remember(ayah.arabicText, applyTajweed, isDark) {
+                            if (applyTajweed) {
+                                TajweedHelper.annotateTajweed(ayah.arabicText, isDark)
+                            } else {
+                                androidx.compose.ui.text.AnnotatedString(ayah.arabicText)
+                            }
+                        }
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                            Text(
+                                text = arabicAnnotated,
+                                modifier = Modifier.fillMaxWidth(),
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontFamily = fontFamily,
+                                    fontSize = effectiveArabicSizeSp.sp,
+                                    lineHeight = (effectiveArabicSizeSp * 1.9f).sp
+                                ),
+                                color = palette.inkPrimary,
+                                textAlign = TextAlign.Start
+                            )
+                        }
+                    }
+
+                    if (showTranslationText && !ayah.englishText.isNullOrBlank()) {
                         Text(
-                            text = ayah.arabicText,
+                            text = ayah.englishText,
                             modifier = Modifier.fillMaxWidth(),
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                fontFamily = fontFamily,
-                                fontSize = effectiveArabicSizeSp.sp,
-                                lineHeight = (effectiveArabicSizeSp * 1.9f).sp
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = tefsirFontSizeSp.sp,
+                                lineHeight = (tefsirFontSizeSp * 1.55f).sp
                             ),
-                            color = palette.inkPrimary,
+                            color = palette.inkMuted,
                             textAlign = TextAlign.Start
                         )
                     }
 
-                    when {
-                        !tefsirText.isNullOrBlank() -> {
-                            CompositionLocalProvider(
-                                LocalLayoutDirection provides if (tefsirIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-                            ) {
+                    if (showTafsirText && !avoidDuplicateEnglish) {
+                        when {
+                            !tefsirText.isNullOrBlank() -> {
+                                CompositionLocalProvider(
+                                    LocalLayoutDirection provides if (tefsirIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+                                ) {
+                                    Text(
+                                        text = tefsirText,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontFamily = if (tefsirIsRtl) fontFamily else MaterialTheme.typography.bodyMedium.fontFamily,
+                                            fontSize = tefsirFontSizeSp.sp,
+                                            lineHeight = (tefsirFontSizeSp * 1.55f).sp
+                                        ),
+                                        color = if (showTranslationText) palette.inkPrimary.copy(alpha = 0.85f) else palette.inkMuted,
+                                        textAlign = TextAlign.Start
+                                    )
+                                }
+                            }
+                            isTefsirDownloading -> {
                                 Text(
-                                    text = tefsirText,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontFamily = if (tefsirIsRtl) fontFamily else MaterialTheme.typography.bodyMedium.fontFamily,
-                                        fontSize = tefsirFontSizeSp.sp,
-                                        lineHeight = (tefsirFontSizeSp * 1.55f).sp
-                                    ),
-                                    color = palette.inkMuted,
-                                    textAlign = TextAlign.Start
+                                    text = strings.tefsirDownloading,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.inkMuted
                                 )
                             }
-                        }
-                        isTefsirDownloading -> {
-                            Text(
-                                text = strings.tefsirDownloading,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.inkMuted
-                            )
                         }
                     }
 
@@ -413,6 +499,7 @@ fun ContinuousTefsirPageItem(
 private fun MonochromeSurahHeader(
     block: MushafBlock.SurahBanner,
     palette: MushafPalette,
+    visuals: MushafEditionVisuals,
     fontFamily: androidx.compose.ui.text.font.FontFamily,
     effectiveArabicSizeSp: Float
 ) {
@@ -421,45 +508,53 @@ private fun MonochromeSurahHeader(
             .fillMaxWidth()
             .padding(top = 6.dp, bottom = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Centered monochrome Surah number circle
-        Surface(
-            modifier = Modifier.size(28.dp),
-            shape = CircleShape,
-            color = palette.verseBadgeBackground
-        ) {
-            Box(contentAlignment = Alignment.Center) {
+        if (visuals.useOrnamentalBanner) {
+            OrnamentalSurahCartouche(
+                surahNumber = block.surahNumber,
+                arabicName = block.arabicName,
+                englishName = block.englishName,
+                ayahCountLabel = null,
+                visuals = visuals,
+                fontFamily = fontFamily,
+                compact = false
+            )
+        } else {
+            Surface(
+                modifier = Modifier.size(28.dp),
+                shape = CircleShape,
+                color = visuals.verseMarkerBg
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = block.surahNumber.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = visuals.verseMarkerText
+                    )
+                }
+            }
+            Text(
+                text = block.englishName,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 24.sp
+                ),
+                color = palette.inkPrimary,
+                textAlign = TextAlign.Center
+            )
+            if (block.arabicName.isNotBlank()) {
                 Text(
-                    text = block.surahNumber.toString(),
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = palette.verseBadgeText
+                    text = block.arabicName,
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = fontFamily),
+                    color = palette.inkMuted,
+                    textAlign = TextAlign.Center
                 )
             }
         }
 
-        // Surah English Name
-        Text(
-            text = block.englishName,
-            style = MaterialTheme.typography.headlineSmall.copy(
-                fontWeight = FontWeight.Medium,
-                fontSize = 24.sp
-            ),
-            color = palette.inkPrimary,
-            textAlign = TextAlign.Center
-        )
-
-        if (block.arabicName.isNotBlank()) {
-            Text(
-                text = block.arabicName,
-                style = MaterialTheme.typography.titleMedium.copy(fontFamily = fontFamily),
-                color = palette.inkMuted,
-                textAlign = TextAlign.Center
-            )
-        }
-
         if (block.showBismillah) {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 Text(
                     text = BundledQuranRepository.BISMILLAH_DISPLAY,
@@ -481,6 +576,9 @@ private fun MonochromeSurahHeader(
 private fun MonochromeContinuousAyahText(
     ayahs: List<QuranAyahItem>,
     palette: MushafPalette,
+    visuals: MushafEditionVisuals,
+    applyTajweed: Boolean,
+    isDark: Boolean,
     fontFamily: androidx.compose.ui.text.font.FontFamily,
     fontSizeSp: Float,
     centered: Boolean
@@ -488,7 +586,7 @@ private fun MonochromeContinuousAyahText(
     val badgeSizeSp = (fontSizeSp * 0.92f).coerceIn(18f, 32f)
     val badgeLabelSp = (fontSizeSp * 0.44f).coerceIn(10f, 15f)
 
-    val (annotated, inlineContent) = remember(ayahs, badgeSizeSp, badgeLabelSp, palette) {
+    val (annotated, inlineContent) = remember(ayahs, badgeSizeSp, badgeLabelSp, palette, visuals, applyTajweed, isDark) {
         val inlineMap = mutableMapOf<String, InlineTextContent>()
         val text = buildAnnotatedString {
             ayahs.forEachIndexed { idx, ayah ->
@@ -497,7 +595,11 @@ private fun MonochromeContinuousAyahText(
                     numberInSurah = ayah.numberInSurah,
                     rawArabicText = ayah.arabicText
                 )
-                append(cleanText)
+                if (applyTajweed) {
+                    append(TajweedHelper.annotateTajweed(cleanText, isDark))
+                } else {
+                    append(cleanText)
+                }
                 append(" ")
                 val tagId = "v_${ayah.surahNumber}_${ayah.numberInSurah}"
                 appendInlineContent(tagId, alternateText = " (${ayah.numberInSurah}) ")
@@ -511,17 +613,22 @@ private fun MonochromeContinuousAyahText(
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 1.dp)
-                            .background(palette.verseBadgeBackground, CircleShape),
+                            .background(visuals.verseMarkerBg, CircleShape)
+                            .border(0.8.dp, visuals.verseMarkerBorder.copy(alpha = 0.6f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = ayah.numberInSurah.toString(),
+                            text = if (visuals.useOrnamentalBanner) {
+                                BundledQuranRepository.toArabicIndicDigits(ayah.numberInSurah)
+                            } else {
+                                ayah.numberInSurah.toString()
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = badgeLabelSp.sp,
                                 fontWeight = FontWeight.Medium,
                                 lineHeight = badgeLabelSp.sp
                             ),
-                            color = palette.verseBadgeText,
+                            color = visuals.verseMarkerText,
                             maxLines = 1
                         )
                     }
@@ -556,11 +663,20 @@ private fun MonochromeContinuousAyahText(
 fun MushafJumpDialog(
     currentMadaniPage: Int,
     quranIndex: BundledQuranIndex?,
+    initialViewUnit: ReaderViewUnit = ReaderViewUnit.PAGE,
     onJumpToPage: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val initialTab = remember(initialViewUnit) {
+        when (initialViewUnit) {
+            ReaderViewUnit.PAGE -> 0
+            ReaderViewUnit.SURAH -> 1
+            ReaderViewUnit.JUZ -> 2
+            ReaderViewUnit.HIZB -> 3
+        }
+    }
+    var selectedTab by remember { mutableIntStateOf(initialTab) }
     var pageInput by remember { mutableStateOf(currentMadaniPage.toString()) }
     var surahSearch by remember { mutableStateOf("") }
 
@@ -587,6 +703,11 @@ fun MushafJumpDialog(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
                         text = { Text(strings.mushafJumpJuzTab, maxLines = 1) }
+                    )
+                    Tab(
+                        selected = selectedTab == 3,
+                        onClick = { selectedTab = 3 },
+                        text = { Text(strings.drawerViewUnitHizb, maxLines = 1) }
                     )
                 }
 
@@ -726,6 +847,56 @@ fun MushafJumpDialog(
                                             text = "${strings.juzWord} $juz",
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                                         )
+                                        Text(
+                                            text = "${strings.pageSingular} $startPage",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    3 -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items((1..60).toList(), key = { it }) { hizb ->
+                                val juz = ((hizb - 1) / 2) + 1
+                                val startPage = quranIndex?.startPageForHizb(hizb)
+                                    ?: (((hizb - 1) * 10) + 1).coerceIn(1, 604)
+                                Surface(
+                                    onClick = {
+                                        onJumpToPage(startPage)
+                                        onDismiss()
+                                    },
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier.testTag("mushaf_jump_hizb_$hizb")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${strings.drawerViewUnitHizb} $hizb",
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                                            )
+                                            Text(
+                                                text = "${strings.juzWord} $juz",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                         Text(
                                             text = "${strings.pageSingular} $startPage",
                                             style = MaterialTheme.typography.labelMedium,

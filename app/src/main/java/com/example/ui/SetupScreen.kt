@@ -5,6 +5,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,7 +73,7 @@ import com.example.model.DailySplitMode
 import java.util.Locale
 import kotlin.math.ceil
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SetupScreen(
     draft: SetupDraft,
@@ -361,9 +363,10 @@ fun SetupScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FilterChip(
                         selected = draft.mushafPagesInput == "604",
@@ -376,10 +379,30 @@ fun SetupScreen(
                         )
                     )
                     FilterChip(
+                        selected = draft.mushafPagesInput == "548",
+                        onClick = { onSelectMushafPreset(548) },
+                        modifier = Modifier.testTag("mushaf_preset_548"),
+                        label = { Text("548 Naskh") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                    FilterChip(
                         selected = draft.mushafPagesInput == "540",
                         onClick = { onSelectMushafPreset(540) },
                         modifier = Modifier.testTag("mushaf_preset_540"),
                         label = { Text(strings.preset540IndoPak) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    )
+                    FilterChip(
+                        selected = draft.mushafPagesInput == "522",
+                        onClick = { onSelectMushafPreset(522) },
+                        modifier = Modifier.testTag("mushaf_preset_522"),
+                        label = { Text("522 Shemerly") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer

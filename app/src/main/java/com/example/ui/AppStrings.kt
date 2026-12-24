@@ -323,6 +323,134 @@ data class KhatmFlowStrings(
             "اليوم" -> "مدمج"
             else -> "Built-in"
         }
+
+    val drawerContentSection: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ይዘት"
+            "Har'a" -> "Qabiyyee"
+            "اليوم" -> "المحتوى"
+            else -> "Content"
+        }
+
+    val drawerViewUnitSurah: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ሱራ"
+            "Har'a" -> "Suuraa"
+            "اليوم" -> "سورة"
+            else -> "Surah"
+        }
+
+    val drawerViewUnitHizb: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ሕዝብ"
+            "Har'a" -> "Hizb"
+            "اليوم" -> "حزب"
+            else -> "Hizb"
+        }
+
+    val drawerArabicLabel: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "አረብኛ"
+            "Har'a" -> "Arabiffa"
+            "اليوم" -> "عربي"
+            else -> "Arabic"
+        }
+
+    val drawerTranslationLabel: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ትርጉም"
+            "Har'a" -> "Hiika"
+            "اليوم" -> "ترجمة"
+            else -> "Translation"
+        }
+
+    val drawerTranslationsTitle: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ትርጉሞች"
+            "Har'a" -> "Hiikawwan"
+            "اليوم" -> "الترجمات"
+            else -> "Translations"
+        }
+
+    val drawerTafsirLabel: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ተፍሲር"
+            "Har'a" -> "Tafsiira"
+            "اليوم" -> "تفسير"
+            else -> "Tafsir"
+        }
+
+    val drawerTajweedLabel: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ተጅዊድ"
+            "Har'a" -> "Tajwiida"
+            "اليوم" -> "تجويد"
+            else -> "Tajweed"
+        }
+
+    val mushafTypeLabel: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "የሙስሐፍ አይነት"
+            "Har'a" -> "Gosa Mushafaa"
+            "اليوم" -> "نوع المصحف"
+            else -> "Mushaf Type"
+        }
+
+    val selectMushafTitle: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ሙስሐፍ ይምረጡ"
+            "Har'a" -> "Mushafa Filadhu"
+            "اليوم" -> "اختر المصحف"
+            else -> "Select Mushaf"
+        }
+
+    val actionSave: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "አስቀምጥ"
+            "Har'a" -> "Olkaa'i"
+            "اليوم" -> "حفظ"
+            else -> "Save"
+        }
+
+    val tajweedRulesTitle: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "የተጅዊድ ሕጎች"
+            "Har'a" -> "Seera Tajwiidaa"
+            "اليوم" -> "أحكام التجويد"
+            else -> "Tajweed Rules"
+        }
+
+    val tajweedRulesSubtitle: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "የማቆሚያ ምልክቶች እና የአነባበብ ሕጎች"
+            "Har'a" -> "Mallattoolee dhaabbii fi seera dubbisaa"
+            "اليوم" -> "علامات الوقف وأحكام التلاوة"
+            else -> "Stop signs, pronunciation rules"
+        }
+
+    val tajweedPronunciationHeader: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "የአነባበብ ሕጎች"
+            "Har'a" -> "Seera Dubbisaa"
+            "اليوم" -> "أحكام النطق"
+            else -> "Pronunciation Rules"
+        }
+
+    val tajweedStopSignsHeader: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "የማቆሚያ ምልክቶች (ወቅፍ)"
+            "Har'a" -> "Mallattoolee Dhaabbii (Waqf)"
+            "اليوم" -> "علامات الوقف"
+            else -> "Stop Signs (Waqf)"
+        }
+
+    val translationFontSizeLabel: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "የትርጉም ፊደል መጠን"
+            "Har'a" -> "Guddina Qubee Hiikaa"
+            "اليوم" -> "حجم خط الترجمة"
+            else -> "Translation Font Size"
+        }
 }
 
 val EnglishStrings = KhatmFlowStrings(
