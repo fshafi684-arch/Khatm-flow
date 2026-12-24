@@ -688,7 +688,7 @@ fun SettingsDialog(
                     }
 
                     Text(
-                        text = strings.arabicFontLabel,
+                        text = "${strings.arabicFontLabel} (${ArabicFontOption.entries.size} styles)",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp)
@@ -700,7 +700,7 @@ fun SettingsDialog(
                                 onClick = { onSelectArabicFont(fontOption) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
+                                    .heightIn(min = 56.dp)
                                     .testTag("settings_arabic_font_${fontOption.name.lowercase()}"),
                                 shape = MaterialTheme.shapes.small,
                                 color = if (selected) {
@@ -720,20 +720,38 @@ fun SettingsDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = fontOption.displayName,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Text(
+                                            text = fontOption.displayName,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = fontOption.styleTag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                     Text(
                                         text = fontOption.sampleText,
                                         style = MaterialTheme.typography.titleMedium.copy(
                                             fontFamily = arabicFontFamilyFor(fontOption),
-                                            fontSize = 18.sp
+                                            fontSize = 19.sp,
+                                            lineHeight = (19f * fontOption.lineHeightMultiplier * 0.72f).sp
                                         ),
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
                                     )
                                 }
                             }

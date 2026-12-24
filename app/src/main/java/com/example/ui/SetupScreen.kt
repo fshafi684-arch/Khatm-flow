@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
@@ -84,6 +85,8 @@ fun SetupScreen(
     onSelectRamadanStart: () -> Unit,
     onMushafPagesChange: (String) -> Unit,
     onSelectMushafPreset: (Int) -> Unit,
+    currentMushafType: com.example.model.MushafType = com.example.model.MushafType.UNICODE_TEXT,
+    onOpenSelectMushaf: () -> Unit = {},
     onSplitModeChange: (DailySplitMode) -> Unit,
     onStartPlan: () -> Unit,
     onTryDemoPlan: () -> Unit,
@@ -408,6 +411,44 @@ fun SetupScreen(
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Surface(
+                    onClick = onOpenSelectMushaf,
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setup_browse_all_mushafs_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Browse all ${com.example.model.MushafType.entries.size} Mushaf editions",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "${currentMushafType.displayName} • ${currentMushafType.totalPages} pages",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Select Mushaf",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 

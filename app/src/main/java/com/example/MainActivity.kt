@@ -17,8 +17,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -187,6 +189,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val dashboardState = uiState as? KhatmFlowUiState.Dashboard
 
+                    Box(modifier = Modifier.fillMaxSize()) {
                     Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = MaterialTheme.colorScheme.background,
@@ -272,6 +275,49 @@ class MainActivity : ComponentActivity() {
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer
                                     )
                                 )
+
+                                NavigationBarItem(
+                                    selected = false,
+                                    onClick = {
+                                        val targetPage = PrayerTimesHelper.mapToMadaniPage(
+                                            dashboardState.plan.currentPage.coerceAtLeast(1),
+                                            dashboardState.plan.mushafPages
+                                        )
+                                        viewModel.openFullMushafBrowser(initialPage = targetPage)
+                                    },
+                                    alwaysShowLabel = false,
+                                    modifier = Modifier.testTag("nav_tab_mushaf"),
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.MenuBook,
+                                            contentDescription = appStrings.openOfflineMushaf
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    )
+                                )
+
+                                NavigationBarItem(
+                                    selected = false,
+                                    onClick = {
+                                        viewModel.ensureBundledQuranLoaded()
+                                        showAudioManagerSheet = true
+                                    },
+                                    alwaysShowLabel = false,
+                                    modifier = Modifier.testTag("nav_tab_reciters"),
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.GraphicEq,
+                                            contentDescription = appStrings.audioRecitersTitle
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    )
+                                )
                             }
                         }
                     }
@@ -305,6 +351,8 @@ class MainActivity : ComponentActivity() {
                                     onSelectRamadanStart = viewModel::selectRamadanStartDate,
                                     onMushafPagesChange = viewModel::updateMushafPagesInput,
                                     onSelectMushafPreset = viewModel::selectMushafPreset,
+                                    currentMushafType = uiState.settings.mushafType,
+                                    onOpenSelectMushaf = { showSelectMushafFromSettings = true },
                                     onSplitModeChange = viewModel::updateSplitMode,
                                     onStartPlan = viewModel::createPlanFromSetup,
                                     onTryDemoPlan = viewModel::startDemoPlan
@@ -345,17 +393,6 @@ class MainActivity : ComponentActivity() {
                                                 onToggleSingleDaily = viewModel::toggleSingleDailyComplete,
                                                 onOpenQuranReader = viewModel::openQuranReader,
                                                 onOpenSurahAlKahf = viewModel::openSurahAlKahf,
-                                                onOpenOfflineMushaf = {
-                                                    val targetPage = PrayerTimesHelper.mapToMadaniPage(
-                                                        state.plan.currentPage.coerceAtLeast(1),
-                                                        state.plan.mushafPages
-                                                    )
-                                                    viewModel.openFullMushafBrowser(initialPage = targetPage)
-                                                },
-                                                onOpenAudioManager = {
-                                                    viewModel.ensureBundledQuranLoaded()
-                                                    showAudioManagerSheet = true
-                                                },
                                                 onUpdateManualPage = viewModel::updateManualPage,
                                                 onRedistributeMissedPages = viewModel::redistributeMissedPages,
                                                 onExtendTargetDate = viewModel::extendTargetDate,
@@ -725,6 +762,7 @@ class MainActivity : ComponentActivity() {
                         onDismiss = viewModel::closeQuranReader
                     )
                 }
+                    }
 
                 if (showAudioManagerSheet) {
                     AudioManagerSheet(
@@ -769,6 +807,9 @@ class MainActivity : ComponentActivity() {
                         },
                         onSave = { selected ->
                             viewModel.setMushafType(selected)
+                            if (uiState is KhatmFlowUiState.Setup) {
+                                viewModel.selectMushafPreset(selected.totalPages)
+                            }
                             showMessage("Mushaf set to ${selected.displayName}")
                         },
                         onDismiss = { showSelectMushafFromSettings = false }

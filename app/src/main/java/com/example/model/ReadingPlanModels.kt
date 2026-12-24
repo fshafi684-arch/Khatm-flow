@@ -184,7 +184,7 @@ enum class MushafType(
         code = "unicode",
         displayName = "Mushaf Unicode Text",
         subtitle = "The basic Unicode mushaf with font adjustment options",
-        defaultFont = ArabicFontOption.AMIRI,
+        defaultFont = ArabicFontOption.AMIRI_QURAN,
         isScannedEdition = false,
         totalPages = 604
     ),
@@ -192,7 +192,7 @@ enum class MushafType(
         code = "classic_madani",
         displayName = "Classic Madani Mushaf",
         subtitle = "Hijri 1405 classic Madani script from the King Fahd Quran Complex",
-        defaultFont = ArabicFontOption.AMIRI,
+        defaultFont = ArabicFontOption.AMIRI_QURAN,
         isScannedEdition = true,
         totalPages = 604,
         fileExtension = "png"
@@ -201,7 +201,7 @@ enum class MushafType(
         code = "indopak_naskh",
         displayName = "Naskh (Indopak)",
         subtitle = "Mushaf, Naskh (Indopak) script, popular in Bangladesh, India, Indonesia, Pakistan",
-        defaultFont = ArabicFontOption.LATEEF,
+        defaultFont = ArabicFontOption.NOTO_NASTALIQ_URDU,
         isScannedEdition = true,
         totalPages = 548,
         fileExtension = "webp"
@@ -210,7 +210,7 @@ enum class MushafType(
         code = "madani_tajweed",
         displayName = "Madani Mushaf with Tajweed",
         subtitle = "Mushaf, Madani script, with Tajweed colouring",
-        defaultFont = ArabicFontOption.AMIRI,
+        defaultFont = ArabicFontOption.AMIRI_QURAN,
         enablesTajweedByDefault = true,
         isScannedEdition = true,
         totalPages = 604,
@@ -229,7 +229,7 @@ enum class MushafType(
         code = "warsh",
         displayName = "Warsh",
         subtitle = "Important Note: This version is for those who read the riwaya of Warsh. If you don't understand what it means, please download Madani/Naskh Indopak mushaf instead.",
-        defaultFont = ArabicFontOption.AMIRI,
+        defaultFont = ArabicFontOption.HARMATTAN,
         isScannedEdition = true,
         totalPages = 604,
         fileExtension = "png"
@@ -238,7 +238,7 @@ enum class MushafType(
         code = "qaloon",
         displayName = "Qaloon",
         subtitle = "Important Note: This version is for those who read the riwaya of Qaloon. If you don't understand what it means, please download Madani/Naskh Indopak mushaf instead.",
-        defaultFont = ArabicFontOption.AMIRI,
+        defaultFont = ArabicFontOption.HARMATTAN,
         isScannedEdition = true,
         totalPages = 604,
         fileExtension = "png"
@@ -247,7 +247,7 @@ enum class MushafType(
         code = "shemerly",
         displayName = "Shemerly",
         subtitle = "Shemerly print, popular in Egypt and a few other countries.",
-        defaultFont = ArabicFontOption.NOTO_NASKH_ARABIC,
+        defaultFont = ArabicFontOption.KATIBEH,
         isScannedEdition = true,
         totalPages = 522,
         fileExtension = "png"
@@ -319,12 +319,21 @@ enum class TefsirLanguage(
 
 enum class ArabicFontOption(
     val displayName: String,
-    val sampleText: String
+    val styleTag: String,
+    val sampleText: String,
+    val lineHeightMultiplier: Float = 2.25f
 ) {
-    AMIRI("Amiri", "بِسْمِ ٱللَّهِ"),
-    SCHEHERAZADE_NEW("Scheherazade New", "بِسْمِ ٱللَّهِ"),
-    NOTO_NASKH_ARABIC("Noto Naskh Arabic", "بِسْمِ ٱللَّهِ"),
-    LATEEF("Lateef", "بِسْمِ ٱللَّهِ")
+    AMIRI_QURAN("Amiri Quran", "Uthmani Mushaf", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.35f),
+    AMIRI("Amiri", "Classic Naskh", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.25f),
+    SCHEHERAZADE_NEW("Scheherazade New", "Clear Madani Naskh", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.3f),
+    NOTO_NASTALIQ_URDU("Noto Nastaliq", "Indo-Pak Flowing", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.85f),
+    ALKALAMI("Alkalami", "African Manuscript", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.4f),
+    HARMATTAN("Harmattan", "Maghribi / Warsh", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.25f),
+    REEM_KUFI("Reem Kufi", "Geometric Kufi", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.25f),
+    AREF_RUQAA("Aref Ruqaa", "Ruq'ah Calligraphy", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.45f),
+    KATIBEH("Katibeh", "Bold Display Naskh", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.3f),
+    NOTO_NASKH_ARABIC("Noto Naskh Arabic", "Modern Clean Naskh", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.2f),
+    LATEEF("Lateef", "Soft Extended Naskh", "قُلْ هُوَ ٱللَّهُ أَحَدٌ", 2.25f)
 }
 
 data class AppSettings(

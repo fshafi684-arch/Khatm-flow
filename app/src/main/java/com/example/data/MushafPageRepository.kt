@@ -130,7 +130,7 @@ class MushafPageRepository(context: Context) {
                 }
             }
 
-            val decoded = decodeSampledBitmap(file, maxWidthPx)
+            val decoded = decodeSampledBitmap(file, maxWidthPx, edition)
                 ?: run {
                     // Remove corrupt cached file so next retry re-downloads cleanly
                     runCatching { file.delete() }
@@ -261,7 +261,11 @@ class MushafPageRepository(context: Context) {
         }
     }
 
-    private fun decodeSampledBitmap(file: File, maxWidthPx: Int): Bitmap? {
+    private fun decodeSampledBitmap(
+        file: File,
+        maxWidthPx: Int,
+        edition: MushafType
+    ): Bitmap? {
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
@@ -272,11 +276,126 @@ class MushafPageRepository(context: Context) {
             while ((rawW / sample) > maxWidthPx) {
                 sample *= 2
             }
+            val needsRecolor = edition == MushafType.MADANI_1440 || edition == MushafType.INDOPAK_NASKH
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
+                inMutable = needsRecolor
             }
-            BitmapFactory.decodeFile(file.absolutePath, opts)
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@runCatching null
+            if (needsRecolor) {
+                harmonizeEditionColors(decoded, edition)
+            } else {
+                decoded
+            }
         }.getOrNull()
+    }
+
+    private fun harmonizeEditionColors(source: Bitmap, edition: MushafType): Bitmap {
+        val target = if (source.isMutable && source.config == Bitmap.Config.ARGB_8888) {
+            source
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, true) ?: return source
+        }
+        val width = target.width
+        val height = target.height
+        val pixels = IntArray(width * height)
+        target.getPixels(pixels, 0, width, 0, 0, width, height)
+        for (i in pixels.indices) {
+            pixels[i] = recolorPixelForEdition(pixels[i], edition)
+        }
+        target.setPixels(pixels, 0, width, 0, 0, width, height)
+        return target
+    }
+
+    companion object {
+        /**
+         * Recolors decorative frame and medallion pixels so live Madani 1440 and Naskh (Indopak)
+         * pages match their selector preview thumbnails while leaving black ink, gray shading,
+         * and white paper untouched. Pure Kotlin arithmetic for speed and JVM unit testability.
+         */
+        internal fun recolorPixelForEdition(pixel: Int, edition: MushafType): Int {
+            if (edition != MushafType.MADANI_1440 && edition != MushafType.INDOPAK_NASKH) {
+                return pixel
+            }
+            val a = (pixel ushr 24) and 0xFF
+            if (a == 0) return pixel
+
+            val r = ((pixel ushr 16) and 0xFF) / 255f
+            val g = ((pixel ushr 8) and 0xFF) / 255f
+            val b = (pixel and 0xFF) / 255f
+
+            val maxC = maxOf(r, g, b)
+            val minC = minOf(r, g, b)
+            val delta = maxC - minC
+            if (maxC < 0.18f || delta <= 0f) return pixel
+            val s = delta / maxC
+            if (s < 0.12f) return pixel
+            val v = maxC
+
+            var h = when (maxC) {
+                r -> ((g - b) / delta) % 6f
+                g -> ((b - r) / delta) + 2f
+                else -> ((r - g) / delta) + 4f
+            } * 60f
+            if (h < 0f) h += 360f
+
+            val newH: Float
+            val newS: Float
+            val newV: Float
+
+            when (edition) {
+                MushafType.MADANI_1440 -> {
+                    if (h < 75f || h >= 340f) {
+                        // Warm gold/brown frame -> turquoise/cyan
+                        newH = 193f
+                        newS = (s * 1.45f).coerceAtMost(0.82f)
+                        newV = (v * 1.04f).coerceAtMost(1f)
+                    } else {
+                        // Purple/lavender florals -> rose/pink
+                        newH = 335f
+                        newS = (s * 1.55f).coerceAtMost(0.75f)
+                        newV = (v * 1.02f).coerceAtMost(1f)
+                    }
+                }
+                MushafType.INDOPAK_NASKH -> {
+                    if (h in 150f..255f) {
+                        if (v < 0.72f && s > 0.45f) {
+                            // Deep cyan/teal border -> muted warm olive-gold
+                            newH = 45f
+                            newS = 0.36f
+                            newV = (v * 1.08f).coerceAtMost(0.86f)
+                        } else {
+                            // Light teal border tint -> soft warm parchment-gold
+                            newH = 46f
+                            newS = (s * 0.65f).coerceAtMost(0.38f)
+                            newV = (v * 1.02f).coerceAtMost(0.96f)
+                        }
+                    } else {
+                        return pixel
+                    }
+                }
+                else -> return pixel
+            }
+
+            val c = newV * newS
+            val hp = newH / 60f
+            val x = c * (1f - kotlin.math.abs((hp % 2f) - 1f))
+            val m = newV - c
+
+            val (r1, g1, b1) = when {
+                hp < 1f -> Triple(c, x, 0f)
+                hp < 2f -> Triple(x, c, 0f)
+                hp < 3f -> Triple(0f, c, x)
+                hp < 4f -> Triple(0f, x, c)
+                hp < 5f -> Triple(x, 0f, c)
+                else -> Triple(c, 0f, x)
+            }
+
+            val outR = ((r1 + m) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            val outG = ((g1 + m) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            val outB = ((b1 + m) * 255f + 0.5f).toInt().coerceIn(0, 255)
+            return (a shl 24) or (outR shl 16) or (outG shl 8) or outB
+        }
     }
 }

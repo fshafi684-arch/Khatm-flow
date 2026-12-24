@@ -903,6 +903,43 @@ class PacingCalculatorTest {
             }
         }
 
+        // Exact ordered 8 Mushaf editions matching the reference screenshot
+        assertEquals(
+            listOf(
+                "Mushaf Unicode Text",
+                "Classic Madani Mushaf",
+                "Naskh (Indopak)",
+                "Madani Mushaf with Tajweed",
+                "Madani Mushaf (1440)",
+                "Warsh",
+                "Qaloon",
+                "Shemerly"
+            ),
+            entries.map { it.displayName }
+        )
+        assertTrue(com.example.model.MushafType.MADANI_1440.subtitle.contains("Hijri 1440"))
+        assertEquals(
+            "Important Note: This version is for those who read the riwaya of Warsh. If you don't understand what it means, please download Madani/Naskh Indopak mushaf instead.",
+            com.example.model.MushafType.WARSH.subtitle
+        )
+        assertEquals(
+            "Important Note: This version is for those who read the riwaya of Qaloon. If you don't understand what it means, please download Madani/Naskh Indopak mushaf instead.",
+            com.example.model.MushafType.QALOON.subtitle
+        )
+        assertEquals(
+            "Shemerly print, popular in Egypt and a few other countries.",
+            com.example.model.MushafType.SHEMERLY.subtitle
+        )
+
+        // Quick-jump chip labels must be unique and numbered 1..8
+        val chipLabels = entries.map { com.example.ui.mushafShortChipLabel(it) }
+        assertEquals(8, chipLabels.distinct().size)
+        chipLabels.forEachIndexed { idx, label ->
+            assertTrue("Expected chip label '$label' to start with '${idx + 1}. '", label.startsWith("${idx + 1}. "))
+        }
+        assertEquals("1. Unicode", chipLabels.first())
+        assertEquals("8. Shemerly", chipLabels.last())
+
         // IndoPak v2 release serves 548 pages numbered 002.webp..549.webp
         assertTrue(com.example.model.MushafType.INDOPAK_NASKH.pageUrlFor(1)!!.endsWith("/002.webp"))
         assertTrue(com.example.model.MushafType.INDOPAK_NASKH.pageUrlFor(548)!!.endsWith("/549.webp"))
@@ -923,5 +960,79 @@ class PacingCalculatorTest {
             val restored = com.example.domain.BackupAndGroupHelper.importFromJson(json).getOrThrow()
             assertEquals(riwaya, restored.settings.mushafType)
         }
+    }
+
+    @Test
+    fun expandedQuranFontsAndEditionVisuals_areDistinctAndValid() {
+        val fonts = com.example.model.ArabicFontOption.entries
+        assertEquals(11, fonts.size)
+        assertEquals(11, fonts.map { it.displayName }.distinct().size)
+        assertEquals(11, fonts.map { it.styleTag }.distinct().size)
+        fonts.forEach { font ->
+            assertTrue("Sample text blank for ${font.name}", font.sampleText.isNotBlank())
+            assertTrue("Line height multiplier out of range for ${font.name}", font.lineHeightMultiplier in 2.0f..3.0f)
+            // Confirm Compose FontFamily mapping succeeds for every option
+            com.example.ui.theme.arabicFontFamilyFor(font)
+        }
+        assertTrue(
+            com.example.model.ArabicFontOption.NOTO_NASTALIQ_URDU.lineHeightMultiplier >
+                com.example.model.ArabicFontOption.AMIRI.lineHeightMultiplier
+        )
+
+        // Confirm screenshot-matched key edition colors
+        val madani1440 = com.example.ui.mushafEditionVisualsFor(com.example.model.MushafType.MADANI_1440, isDark = false)
+        assertTrue("Madani 1440 banner outer should be turquoise/cyan", madani1440.bannerOuter.blue > madani1440.bannerOuter.red)
+        assertTrue("Madani 1440 accent should be pink/rose", madani1440.bannerAccent.red > madani1440.bannerAccent.green)
+
+        val unicodeVisuals = com.example.ui.mushafEditionVisualsFor(com.example.model.MushafType.UNICODE_TEXT, isDark = false)
+        assertTrue("Unicode verse marker should be soft green", unicodeVisuals.verseMarkerBg.green > unicodeVisuals.verseMarkerBg.red)
+
+        // Backup round-trip for a newly added Quranic font
+        val backup = com.example.domain.KhatmFlowBackupData(
+            plan = PacingCalculator.createDemoPlan("2026-12-16"),
+            groupKhatm = com.example.domain.BackupAndGroupHelper.defaultSampleGroupCircle(),
+            settings = com.example.model.AppSettings(arabicFont = com.example.model.ArabicFontOption.AMIRI_QURAN),
+            simulatedDayOffset = 0
+        )
+        val restored = com.example.domain.BackupAndGroupHelper.importFromJson(
+            com.example.domain.BackupAndGroupHelper.exportToJson(backup)
+        ).getOrThrow()
+        assertEquals(com.example.model.ArabicFontOption.AMIRI_QURAN, restored.settings.arabicFont)
+    }
+
+    @Test
+    fun mushafPageRepository_recolorsMadani1440AndIndoPakWithoutTouchingInkOrPaper() {
+        val black = 0xFF000000.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        val gold = 0xFFC8A040.toInt()
+        val lavender = 0xFF9A78C8.toInt()
+        val teal = 0xFF20889A.toInt()
+
+        // Ink and paper must remain untouched
+        assertEquals(black, com.example.data.MushafPageRepository.recolorPixelForEdition(black, com.example.model.MushafType.MADANI_1440))
+        assertEquals(white, com.example.data.MushafPageRepository.recolorPixelForEdition(white, com.example.model.MushafType.MADANI_1440))
+        assertEquals(black, com.example.data.MushafPageRepository.recolorPixelForEdition(black, com.example.model.MushafType.INDOPAK_NASKH))
+        assertEquals(white, com.example.data.MushafPageRepository.recolorPixelForEdition(white, com.example.model.MushafType.INDOPAK_NASKH))
+
+        // Madani 1440: gold frame -> turquoise/cyan (blue > red), lavender floral -> rose/pink (red > green)
+        val madaniFrame = com.example.data.MushafPageRepository.recolorPixelForEdition(gold, com.example.model.MushafType.MADANI_1440)
+        val mfR = (madaniFrame ushr 16) and 0xFF
+        val mfB = madaniFrame and 0xFF
+        assertTrue("Expected Madani 1440 frame to shift cyan (b > r), got r=$mfR b=$mfB", mfB > mfR)
+
+        val madaniFloral = com.example.data.MushafPageRepository.recolorPixelForEdition(lavender, com.example.model.MushafType.MADANI_1440)
+        val mflR = (madaniFloral ushr 16) and 0xFF
+        val mflG = (madaniFloral ushr 8) and 0xFF
+        assertTrue("Expected Madani 1440 floral to shift rose/pink (r > g), got r=$mflR g=$mflG", mflR > mflG)
+
+        // IndoPak Naskh: cyan/teal border -> warm olive-gold (red > blue)
+        val indopakBorder = com.example.data.MushafPageRepository.recolorPixelForEdition(teal, com.example.model.MushafType.INDOPAK_NASKH)
+        val ibR = (indopakBorder ushr 16) and 0xFF
+        val ibB = indopakBorder and 0xFF
+        assertTrue("Expected IndoPak border to shift olive-gold (r > b), got r=$ibR b=$ibB", ibR > ibB)
+
+        // Other editions leave pixels untouched
+        assertEquals(gold, com.example.data.MushafPageRepository.recolorPixelForEdition(gold, com.example.model.MushafType.MADANI_TAJWEED))
+        assertEquals(teal, com.example.data.MushafPageRepository.recolorPixelForEdition(teal, com.example.model.MushafType.UNICODE_TEXT))
     }
 }

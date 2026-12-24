@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -13,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +27,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -177,7 +179,6 @@ fun QuranReaderSheet(
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val palette = remember(mushafPageTint) { mushafPaletteForTint(mushafPageTint) }
     val coroutineScope = rememberCoroutineScope()
     val view = LocalView.current
@@ -294,23 +295,27 @@ fun QuranReaderSheet(
     val activeTefsirMap = tefsirState.loadedMaps[tefsirLanguage]
     val isTefsirDownloading = tefsirLanguage in tefsirState.downloadingLanguages
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = palette.pageBackground,
-        dragHandle = null
+    BackHandler(
+        enabled = !showDisplayMenu &&
+            !showJumpDialog &&
+            !showSelectMushafSheet &&
+            !showTajweedRulesSheet &&
+            !showAudioSheet,
+        onBack = onDismiss
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.chromeBackground)
+            .pointerInput(Unit) { detectTapGestures { } }
+            .safeDrawingPadding()
+            .testTag("quran_reader_full_page")
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.96f)
-                .background(palette.pageBackground)
-        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(palette.pageBackground)
-                .navigationBarsPadding()
         ) {
             // Top Reference Monochrome Chrome Bar
             Surface(
@@ -399,20 +404,7 @@ fun QuranReaderSheet(
                 }
             }
 
-            // Compact offline cache/download bar when viewing an authentic scanned Mushaf
             val useScannedMushaf = mushafType.isScannedEdition && !showAyahCardLayout && mushafPageRepository != null
-            if (useScannedMushaf) {
-                RealMushafStatusBar(
-                    edition = mushafType,
-                    currentJuz = currentJuz,
-                    cachedCount = mushafCachedCounts[mushafType.code] ?: 0,
-                    downloadProgress = mushafDownloadProgress,
-                    palette = palette,
-                    onDownloadCurrentJuz = { onDownloadJuzMushaf(mushafType, currentJuz) },
-                    onCancelDownload = onCancelMushafDownload,
-                    onOpenSelectMushaf = { showSelectMushafSheet = true }
-                )
-            }
 
             // Main Continuous Scrolling Surface (Real Scanned Mushaf, Unicode Mushaf, or Tefsir Mode)
             Box(
@@ -804,7 +796,6 @@ fun QuranReaderSheet(
             onOpenSettings = onOpenSettings,
             onDismiss = { showDisplayMenu = false }
         )
-        }
     }
 
     if (showJumpDialog) {

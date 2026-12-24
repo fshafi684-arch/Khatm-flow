@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -9,11 +10,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -46,8 +49,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.buildAnnotatedString
@@ -59,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.BundledQuranIndex
 import com.example.data.BundledQuranRepository
 import com.example.data.TefsirRepository
@@ -235,31 +242,6 @@ fun ContinuousMushafPageItem(
     val fontFamily = remember(arabicFont) { arabicFontFamilyFor(arabicFont) }
     val visuals = remember(mushafType, isDark) { mushafEditionVisualsFor(mushafType, isDark) }
     val applyTajweed = tajweedEnabled || mushafType.enablesTajweedByDefault
-    val outerFrameModifier = remember(visuals) {
-        if (visuals.hasOuterFrame) {
-            Modifier
-                .padding(horizontal = 8.dp, vertical = 6.dp)
-                .border(
-                    width = if (visuals.usesDoubleFrame) 2.dp else 1.2.dp,
-                    color = visuals.pageFrameColor,
-                    shape = RoundedCornerShape(6.dp)
-                )
-                .padding(if (visuals.usesDoubleFrame) 3.dp else 0.dp)
-                .then(
-                    if (visuals.usesDoubleFrame) {
-                        Modifier.border(
-                            width = 0.8.dp,
-                            color = visuals.pageFrameColor.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(4.dp)
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
-        } else {
-            Modifier
-        }
-    }
 
     Column(
         modifier = modifier
@@ -275,12 +257,18 @@ fun ContinuousMushafPageItem(
             palette = palette
         )
 
+        if (visuals.hasOuterFrame) {
+            HorizontalDivider(
+                thickness = if (visuals.usesDoubleFrame) 2.dp else 1.5.dp,
+                color = visuals.pageFrameColor
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(outerFrameModifier)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 14.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             blocks.forEach { block ->
@@ -295,21 +283,25 @@ fun ContinuousMushafPageItem(
                         )
                     }
                     is MushafBlock.AyahRun -> {
-                        val isFatihaCenter = block.ayahs.all { it.surahNumber == 1 }
                         MonochromeContinuousAyahText(
                             ayahs = block.ayahs,
                             palette = palette,
                             visuals = visuals,
                             applyTajweed = applyTajweed,
                             isDark = isDark,
+                            arabicFont = arabicFont,
                             fontFamily = fontFamily,
-                            fontSizeSp = effectiveArabicSizeSp,
-                            centered = isFatihaCenter
+                            fontSizeSp = effectiveArabicSizeSp
                         )
                     }
                 }
             }
         }
+
+        HorizontalDivider(
+            thickness = if (visuals.hasOuterFrame) 1.5.dp else 0.75.dp,
+            color = if (visuals.hasOuterFrame) visuals.pageFrameColor.copy(alpha = 0.7f) else palette.divider
+        )
     }
 }
 
@@ -435,7 +427,7 @@ fun ContinuousTefsirPageItem(
                                 style = MaterialTheme.typography.headlineSmall.copy(
                                     fontFamily = fontFamily,
                                     fontSize = effectiveArabicSizeSp.sp,
-                                    lineHeight = (effectiveArabicSizeSp * 1.9f).sp
+                                    lineHeight = (effectiveArabicSizeSp * arabicFont.lineHeightMultiplier).sp
                                 ),
                                 color = palette.inkPrimary,
                                 textAlign = TextAlign.Start
@@ -555,19 +547,15 @@ private fun MonochromeSurahHeader(
 
         if (block.showBismillah) {
             Spacer(modifier = Modifier.height(2.dp))
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Text(
-                    text = BundledQuranRepository.BISMILLAH_DISPLAY,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontFamily = fontFamily,
-                        fontSize = (effectiveArabicSizeSp * 1.1f).coerceIn(22f, 40f).sp,
-                        lineHeight = (effectiveArabicSizeSp * 2.0f).sp
-                    ),
-                    color = palette.inkPrimary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            Image(
+                painter = painterResource(id = R.drawable.ic_bismillah_calligraphy),
+                contentDescription = BundledQuranRepository.BISMILLAH_DISPLAY,
+                colorFilter = ColorFilter.tint(palette.inkPrimary),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth(0.68f)
+                    .height((effectiveArabicSizeSp * 2.2f).coerceIn(46f, 76f).dp)
+            )
         }
     }
 }
@@ -579,12 +567,13 @@ private fun MonochromeContinuousAyahText(
     visuals: MushafEditionVisuals,
     applyTajweed: Boolean,
     isDark: Boolean,
+    arabicFont: ArabicFontOption,
     fontFamily: androidx.compose.ui.text.font.FontFamily,
-    fontSizeSp: Float,
-    centered: Boolean
+    fontSizeSp: Float
 ) {
-    val badgeSizeSp = (fontSizeSp * 0.92f).coerceIn(18f, 32f)
-    val badgeLabelSp = (fontSizeSp * 0.44f).coerceIn(10f, 15f)
+    val badgeSizeSp = (fontSizeSp * 0.88f).coerceIn(20f, 32f)
+    val badgeLabelSp = (fontSizeSp * 0.42f).coerceIn(10f, 14.5f)
+    val lineHeightSp = (fontSizeSp * arabicFont.lineHeightMultiplier).sp
 
     val (annotated, inlineContent) = remember(ayahs, badgeSizeSp, badgeLabelSp, palette, visuals, applyTajweed, isDark) {
         val inlineMap = mutableMapOf<String, InlineTextContent>()
@@ -594,67 +583,92 @@ private fun MonochromeContinuousAyahText(
                     surahNumber = ayah.surahNumber,
                     numberInSurah = ayah.numberInSurah,
                     rawArabicText = ayah.arabicText
-                )
+                ).trim()
                 if (applyTajweed) {
                     append(TajweedHelper.annotateTajweed(cleanText, isDark))
                 } else {
                     append(cleanText)
                 }
-                append(" ")
+                // Non-breaking space before inline marker so glyphs & diacritics never collide
+                append("\u00A0")
                 val tagId = "v_${ayah.surahNumber}_${ayah.numberInSurah}"
-                appendInlineContent(tagId, alternateText = " (${ayah.numberInSurah}) ")
+                val displayNumber = if (visuals.useOrnamentalBanner) {
+                    BundledQuranRepository.toArabicIndicDigits(ayah.numberInSurah)
+                } else {
+                    ayah.numberInSurah.toString()
+                }
+                val digitCount = ayah.numberInSurah.toString().length
+                val slotWidthSp = badgeSizeSp * when (digitCount) {
+                    1 -> 1.55f
+                    2 -> 1.85f
+                    else -> 2.15f
+                }
+                val slotHeightSp = badgeSizeSp * 1.18f
+                appendInlineContent(tagId, alternateText = " ($displayNumber) ")
                 inlineMap[tagId] = InlineTextContent(
                     placeholder = Placeholder(
-                        width = (badgeSizeSp * 1.05f).sp,
-                        height = badgeSizeSp.sp,
-                        placeholderVerticalAlign = PlaceholderVerticalAlign.Center
+                        width = slotWidthSp.sp,
+                        height = slotHeightSp.sp,
+                        placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
                     )
                 ) {
                     Box(
                         modifier = Modifier
-                            .padding(horizontal = 1.dp)
-                            .background(visuals.verseMarkerBg, CircleShape)
-                            .border(0.8.dp, visuals.verseMarkerBorder.copy(alpha = 0.6f), CircleShape),
+                            .fillMaxSize()
+                            .padding(horizontal = 3.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = if (visuals.useOrnamentalBanner) {
-                                BundledQuranRepository.toArabicIndicDigits(ayah.numberInSurah)
-                            } else {
-                                ayah.numberInSurah.toString()
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = badgeLabelSp.sp,
-                                fontWeight = FontWeight.Medium,
-                                lineHeight = badgeLabelSp.sp
-                            ),
-                            color = visuals.verseMarkerText,
-                            maxLines = 1
-                        )
+                        Box(
+                            modifier = Modifier
+                                .height(badgeSizeSp.dp)
+                                .widthIn(min = badgeSizeSp.dp)
+                                .background(visuals.verseMarkerBg, CircleShape)
+                                .border(
+                                    0.8.dp,
+                                    visuals.verseMarkerBorder.copy(alpha = 0.65f),
+                                    CircleShape
+                                )
+                                .padding(horizontal = if (digitCount > 1) 4.dp else 0.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = displayNumber,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = badgeLabelSp.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = badgeLabelSp.sp
+                                ),
+                                color = visuals.verseMarkerText,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
                 if (idx < ayahs.lastIndex) {
-                    append(" ")
+                    // Non-breaking space + regular space for clean visual separation before next ayah
+                    append("\u00A0 ")
                 }
             }
         }
         text to inlineMap
     }
 
+    // Center alignment matches the reference Mushaf Unicode screenshot and avoids
+    // Android StaticLayout's RTL Justify bug that shifts inline ayah badges onto words.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Text(
             text = annotated,
             inlineContent = inlineContent,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+                .padding(horizontal = 4.dp),
             style = MaterialTheme.typography.headlineSmall.copy(
                 fontFamily = fontFamily,
                 fontSize = fontSizeSp.sp,
-                lineHeight = (fontSizeSp * 2.0f).sp,
+                lineHeight = lineHeightSp,
                 color = palette.inkPrimary
             ),
-            textAlign = if (centered) TextAlign.Center else TextAlign.Justify
+            textAlign = TextAlign.Center
         )
     }
 }

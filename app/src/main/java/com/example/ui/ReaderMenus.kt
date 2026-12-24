@@ -443,7 +443,7 @@ fun ReaderDisplayDrawer(
 
                     DrawerActionRow(
                         title = strings.arabicFontLabel,
-                        subtitle = arabicFont.displayName,
+                        subtitle = "${arabicFont.displayName} • ${arabicFont.styleTag} (${ArabicFontOption.entries.size} fonts)",
                         trailingIcon = Icons.Filled.ArrowDropDown,
                         onClick = { showFontPicker = !showFontPicker },
                         modifier = Modifier.testTag("drawer_row_arabic_font")
@@ -452,7 +452,7 @@ fun ReaderDisplayDrawer(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 6.dp, bottom = 4.dp),
+                                .padding(start = 4.dp, bottom = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             ArabicFontOption.entries.forEach { fontOption ->
@@ -461,7 +461,7 @@ fun ReaderDisplayDrawer(
                                     onClick = { onSelectArabicFont(fontOption) },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
+                                        .heightIn(min = 56.dp)
                                         .testTag("display_font_${fontOption.name.lowercase()}"),
                                     shape = RoundedCornerShape(10.dp),
                                     color = if (selected) accentGreen.copy(alpha = 0.08f) else Color.Transparent,
@@ -473,24 +473,42 @@ fun ReaderDisplayDrawer(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = fontOption.displayName,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                            ),
-                                            color = neutralInk
-                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
+                                            Text(
+                                                text = fontOption.displayName,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                ),
+                                                color = neutralInk,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = fontOption.styleTag,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) accentGreen else neutralMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         Text(
                                             text = fontOption.sampleText,
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontFamily = arabicFontFamilyFor(fontOption),
-                                                fontSize = 18.sp
+                                                fontSize = 19.sp,
+                                                lineHeight = (19f * fontOption.lineHeightMultiplier * 0.72f).sp
                                             ),
-                                            color = neutralInk
+                                            color = neutralInk,
+                                            maxLines = 1
                                         )
                                     }
                                 }

@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NightsStay
@@ -154,8 +153,6 @@ fun DashboardScreen(
     onToggleSingleDaily: () -> Unit,
     onOpenQuranReader: (PrayerSlot?, Int, Int) -> Unit,
     onOpenSurahAlKahf: () -> Unit,
-    onOpenOfflineMushaf: () -> Unit,
-    onOpenAudioManager: () -> Unit,
     onUpdateManualPage: (String) -> Boolean,
     onRedistributeMissedPages: () -> Unit,
     onExtendTargetDate: () -> Unit,
@@ -303,59 +300,6 @@ fun DashboardScreen(
                 openKahfLabel = strings.coachOpenSurahKahf,
                 onOpenSurahAlKahf = onOpenSurahAlKahf
             )
-
-            // Quick Offline Quran (Mushaf) & Audio Reciters Bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onOpenOfflineMushaf,
-                    modifier = Modifier
-                        .weight(1.35f)
-                        .heightIn(min = 48.dp)
-                        .testTag("open_offline_mushaf_button"),
-                    shape = MaterialTheme.shapes.medium,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MenuBook,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = strings.openOfflineMushaf,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onOpenAudioManager,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("open_audio_manager_button"),
-                    shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.GraphicEq,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = strings.audioRecitersTitle,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
 
             // Pause Schedule Toggle Row
             PauseScheduleCard(

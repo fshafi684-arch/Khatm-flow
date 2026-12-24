@@ -41,9 +41,51 @@ val LateefFontFamily = FontFamily(
     Font(R.font.lateef, FontWeight.Bold)
 )
 
+val AmiriQuranFontFamily = FontFamily(
+    Font(R.font.amiri_quran, FontWeight.Normal),
+    Font(R.font.amiri_quran, FontWeight.Bold)
+)
+
+val NotoNastaliqUrduFontFamily = FontFamily(
+    Font(R.font.noto_nastaliq_urdu, FontWeight.Normal),
+    Font(R.font.noto_nastaliq_urdu, FontWeight.Bold)
+)
+
+val AlkalamiFontFamily = FontFamily(
+    Font(R.font.alkalami, FontWeight.Normal),
+    Font(R.font.alkalami, FontWeight.Bold)
+)
+
+val HarmattanFontFamily = FontFamily(
+    Font(R.font.harmattan, FontWeight.Normal),
+    Font(R.font.harmattan, FontWeight.Bold)
+)
+
+val ReemKufiFontFamily = FontFamily(
+    Font(R.font.reem_kufi, FontWeight.Normal),
+    Font(R.font.reem_kufi, FontWeight.Bold)
+)
+
+val ArefRuqaaFontFamily = FontFamily(
+    Font(R.font.aref_ruqaa, FontWeight.Normal),
+    Font(R.font.aref_ruqaa, FontWeight.Bold)
+)
+
+val KatibehFontFamily = FontFamily(
+    Font(R.font.katibeh, FontWeight.Normal),
+    Font(R.font.katibeh, FontWeight.Bold)
+)
+
 fun arabicFontFamilyFor(option: com.example.model.ArabicFontOption): FontFamily = when (option) {
+    com.example.model.ArabicFontOption.AMIRI_QURAN -> AmiriQuranFontFamily
     com.example.model.ArabicFontOption.AMIRI -> AmiriFontFamily
     com.example.model.ArabicFontOption.SCHEHERAZADE_NEW -> ScheherazadeNewFontFamily
+    com.example.model.ArabicFontOption.NOTO_NASTALIQ_URDU -> NotoNastaliqUrduFontFamily
+    com.example.model.ArabicFontOption.ALKALAMI -> AlkalamiFontFamily
+    com.example.model.ArabicFontOption.HARMATTAN -> HarmattanFontFamily
+    com.example.model.ArabicFontOption.REEM_KUFI -> ReemKufiFontFamily
+    com.example.model.ArabicFontOption.AREF_RUQAA -> ArefRuqaaFontFamily
+    com.example.model.ArabicFontOption.KATIBEH -> KatibehFontFamily
     com.example.model.ArabicFontOption.NOTO_NASKH_ARABIC -> NotoNaskhArabicFontFamily
     com.example.model.ArabicFontOption.LATEEF -> LateefFontFamily
 }
