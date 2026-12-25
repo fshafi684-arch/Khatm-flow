@@ -35,8 +35,31 @@ class KhatmReminderReceiver : BroadcastReceiver() {
                 val summary = PacingCalculator.calculateSummary(normalized, effectiveToday)
                 val firstName = settings.userFirstName
 
-                when (kind) {
-                    KhatmNotificationHelper.KIND_JUMUAH_KAHF -> {
+                val slotFromKind = KhatmNotificationHelper.prayerSlotForKind(kind)
+                when {
+                    slotFromKind != null -> {
+                        if (settings.fiveDailyRemindersEnabled &&
+                            !summary.isKhatmComplete &&
+                            slotFromKind !in normalized.completedPrayers &&
+                            !normalized.singleDailyCompleted
+                        ) {
+                            val assignment = summary.prayerAssignments.firstOrNull { it.slot == slotFromKind }
+                            val rangeLabel = assignment?.takeIf { it.pageCount > 0 }?.let {
+                                "${it.startPage}–${it.endPage}"
+                            }
+                            KhatmNotificationHelper.postPrayerSlotReadingNotification(
+                                context = context.applicationContext,
+                                language = settings.appLanguage,
+                                firstName = firstName,
+                                slot = slotFromKind,
+                                pagesRangeLabel = rangeLabel,
+                                completedCount = normalized.completedPrayers.size,
+                                totalSlots = 5
+                            )
+                        }
+                    }
+
+                    kind == KhatmNotificationHelper.KIND_JUMUAH_KAHF -> {
                         if (settings.jumuahKahfReminderEnabled && ReadingCoachHelper.isFriday()) {
                             KhatmNotificationHelper.postJumuahKahfNotification(
                                 context = context.applicationContext,
@@ -46,7 +69,7 @@ class KhatmReminderReceiver : BroadcastReceiver() {
                         }
                     }
 
-                    KhatmNotificationHelper.KIND_EVENING_CHECK -> {
+                    kind == KhatmNotificationHelper.KIND_EVENING_CHECK -> {
                         if (settings.missedPrayerReminderEnabled && !summary.isKhatmComplete) {
                             val nowMinutes = PrayerTimesHelper.currentLocalMinutesOfDay()
                             val missed = ReadingCoachHelper.missedPrayersSoFarToday(

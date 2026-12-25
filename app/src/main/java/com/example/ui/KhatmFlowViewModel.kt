@@ -20,7 +20,10 @@ import com.example.domain.KhatmFlowBackupData
 import com.example.domain.PacingCalculator
 import com.example.domain.PrayerTimesHelper
 import com.example.domain.QuranSpotCheckCatalog
+import com.example.domain.ReadingBookmark
+import com.example.domain.ReadingBookmarkCodec
 import com.example.domain.ReadingCoachHelper
+import com.example.domain.RecentReadEntry
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.CityPreset
@@ -30,6 +33,7 @@ import com.example.model.GroupJuzClaim
 import com.example.model.GroupKhatmCircle
 import com.example.model.JuzRoadmapItem
 import com.example.model.ArabicFontOption
+import com.example.model.MosqueMapStyle
 import com.example.model.MushafPageTint
 import com.example.model.PrayerSlot
 import com.example.model.PrayerTimesCache
@@ -38,6 +42,7 @@ import com.example.model.ReaderDisplayMode
 import com.example.model.ReadingPlan
 import com.example.model.ResumePausePreview
 import com.example.model.TefsirLanguage
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -99,6 +104,7 @@ sealed interface KhatmFlowUiState {
         val summary: DashboardSummary,
         val effectiveDateIso: String,
         val hijriDateText: String,
+        val isHijriLiveSynced: Boolean = false,
         val ramadanCountdownDays: Int,
         val simulatedDayOffset: Int,
         val selectedTab: DashboardTab,
@@ -140,6 +146,16 @@ class KhatmFlowViewModel(
     private val pageInputError = MutableStateFlow<String?>(null)
     private val isRefreshingPrayerTimes = MutableStateFlow(false)
     private val prayerTimesError = MutableStateFlow<String?>(null)
+    private val _isRefreshingHijri = MutableStateFlow(false)
+    val isRefreshingHijri: StateFlow<Boolean> = _isRefreshingHijri.asStateFlow()
+
+    val mosqueMapStyle: StateFlow<MosqueMapStyle> = repository.mosqueMapStyleCodeFlow
+        .map { MosqueMapStyle.fromCode(it) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = MosqueMapStyle.NORMAL
+        )
 
     private val _quranReaderState = MutableStateFlow<QuranReaderUiState?>(null)
     val quranReaderState: StateFlow<QuranReaderUiState?> = _quranReaderState.asStateFlow()
@@ -151,6 +167,30 @@ class KhatmFlowViewModel(
     val quranIndex: StateFlow<BundledQuranIndex?> = _quranIndex.asStateFlow()
 
     val tefsirState: StateFlow<TefsirStoreState> = tefsirRepository.state
+    val readNotificationIds: StateFlow<Set<String>> = repository.readNotificationIdsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptySet()
+        )
+    val readingBookmarks: StateFlow<List<ReadingBookmark>> = repository.readingBookmarksFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+    val recentReads: StateFlow<List<RecentReadEntry>> = repository.recentReadsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+    val duaBookmarkIds: StateFlow<Set<String>> = repository.duaBookmarkIdsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptySet()
+        )
     val mushafCachedCounts: StateFlow<Map<String, Int>> = mushafPageRepository.cachedCounts
     val mushafDownloadProgress: StateFlow<MushafDownloadProgress?> = mushafPageRepository.downloadProgress
     private var activeMushafDownloadJob: kotlinx.coroutines.Job? = null
@@ -210,12 +250,13 @@ class KhatmFlowViewModel(
                 todayIso = effectiveTodayIso
             )
             val hijriDateText = HijriCalendarHelper
-                .toHijri(effectiveTodayIso, persisted.settings.hijriOffsetDays)
+                .toHijri(effectiveTodayIso, persisted.syncedHijriCache)
                 .formatted()
-            val ramadanCountdownDays = HijriCalendarHelper.daysUntilRamadan(
+            val isHijriLiveSynced = HijriCalendarHelper.isLiveSyncedForDate(
                 effectiveTodayIso,
-                persisted.settings.hijriOffsetDays
+                persisted.syncedHijriCache
             )
+            val ramadanCountdownDays = HijriCalendarHelper.daysUntilRamadan(effectiveTodayIso)
             val nowMinutes = PrayerTimesHelper.currentLocalMinutesOfDay()
             val nextPrayer = PrayerTimesHelper.findNextUpcomingPrayer(
                 timings24h = persisted.prayerTimesCache.timings24h,
@@ -232,6 +273,7 @@ class KhatmFlowViewModel(
                 summary = summary,
                 effectiveDateIso = effectiveTodayIso,
                 hijriDateText = hijriDateText,
+                isHijriLiveSynced = isHijriLiveSynced,
                 ramadanCountdownDays = ramadanCountdownDays,
                 simulatedDayOffset = persisted.simulatedDayOffset,
                 selectedTab = overlay.tab,
@@ -257,6 +299,7 @@ class KhatmFlowViewModel(
 
     init {
         refreshPrayerTimesIfStale()
+        refreshHijriDateIfStale()
         ensureBundledQuranLoaded()
         viewModelScope.launch {
             mushafPageRepository.refreshCachedCounts()
@@ -302,6 +345,38 @@ class KhatmFlowViewModel(
             if (persisted.prayerTimesCache.dateIso != realToday || !persisted.prayerTimesCache.isFromNetwork) {
                 fetchPrayerTimesForSettings(persisted.settings)
             }
+        }
+    }
+
+    private fun refreshHijriDateIfStale() {
+        viewModelScope.launch {
+            val persisted = repository.persistedStateFlow.first()
+            val realToday = DateHelper.todayIso()
+            if (persisted.syncedHijriCache?.gregorianIso != realToday) {
+                refreshHijriDate()
+            }
+        }
+    }
+
+    fun refreshHijriDate(onFeedback: ((String) -> Unit)? = null) {
+        if (_isRefreshingHijri.value) return
+        viewModelScope.launch {
+            _isRefreshingHijri.value = true
+            val realToday = DateHelper.todayIso()
+            val result = networkClient.fetchUmmAlQuraHijriDate(realToday)
+            result.onSuccess { synced ->
+                repository.saveSyncedHijriCache(synced)
+                onFeedback?.invoke("Hijri synced: ${synced.hijriDate.formatted()}")
+            }.onFailure {
+                onFeedback?.invoke("Offline — using built-in Umm al-Qura date")
+            }
+            _isRefreshingHijri.value = false
+        }
+    }
+
+    fun setMosqueMapStyle(style: MosqueMapStyle) {
+        viewModelScope.launch {
+            repository.saveMosqueMapStyleCode(style.code)
         }
     }
 
@@ -556,14 +631,6 @@ class KhatmFlowViewModel(
         }
     }
 
-    fun setHijriOffset(offsetDays: Int) {
-        val currentSettings = uiState.value.settings
-        val updated = currentSettings.copy(hijriOffsetDays = offsetDays.coerceIn(-1, 1))
-        viewModelScope.launch {
-            repository.saveSettings(updated)
-        }
-    }
-
     fun setShowQuranTranslation(show: Boolean) {
         val currentSettings = uiState.value.settings
         val updated = currentSettings.copy(showQuranTranslation = show)
@@ -585,6 +652,32 @@ class KhatmFlowViewModel(
         val updated = currentSettings.copy(notificationsEnabled = enabled)
         viewModelScope.launch {
             repository.saveSettings(updated)
+        }
+    }
+
+    fun setFiveDailyRemindersEnabled(enabled: Boolean) {
+        val currentSettings = uiState.value.settings
+        val updated = currentSettings.copy(
+            notificationsEnabled = if (enabled) true else currentSettings.notificationsEnabled,
+            fiveDailyRemindersEnabled = enabled
+        )
+        viewModelScope.launch {
+            repository.saveSettings(updated)
+        }
+    }
+
+    fun markNotificationRead(id: String) {
+        val current = readNotificationIds.value
+        if (id in current) return
+        viewModelScope.launch {
+            repository.saveReadNotificationIds(current + id)
+        }
+    }
+
+    fun markAllNotificationsRead(allIds: List<String>) {
+        val merged = readNotificationIds.value + allIds
+        viewModelScope.launch {
+            repository.saveReadNotificationIds(merged)
         }
     }
 
@@ -952,7 +1045,8 @@ class KhatmFlowViewModel(
     fun openQuranReader(
         slot: PrayerSlot?,
         displayStartPage: Int,
-        displayEndPage: Int
+        displayEndPage: Int,
+        initialMadaniPage: Int? = null
     ) {
         val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
         val mushafPages = state.plan.mushafPages
@@ -962,6 +1056,10 @@ class KhatmFlowViewModel(
         val madaniPages = (safeStart..cappedEnd)
             .map { PrayerTimesHelper.mapToMadaniPage(it, mushafPages) }
             .distinct()
+
+        val initialIndex = if (initialMadaniPage != null) {
+            madaniPages.indexOf(initialMadaniPage).takeIf { it >= 0 } ?: 0
+        } else 0
 
         val title = if (slot != null) {
             "${slot.displayName} • Pages $safeStart–$safeEnd"
@@ -976,13 +1074,112 @@ class KhatmFlowViewModel(
             displayStartPage = safeStart,
             displayEndPage = safeEnd,
             madaniPages = madaniPages,
-            selectedPageIndex = 0,
+            selectedPageIndex = initialIndex,
             loadedPages = initialLoaded,
             isLoading = initialLoaded.isEmpty(),
             isFullBrowser = false
         )
 
-        loadPagesForReader(madaniPages, targetIndex = 0)
+        loadPagesForReader(madaniPages, targetIndex = initialIndex)
+    }
+
+    fun toggleReadingBookmark(
+        madaniPage: Int,
+        surahNumber: Int,
+        ayahNumber: Int? = null,
+        onSaved: (() -> Unit)? = null,
+        onRemoved: (() -> Unit)? = null
+    ) {
+        val safePage = madaniPage.coerceIn(1, 604)
+        val reader = _quranReaderState.value
+        val activeSlot = reader?.takeIf { !it.isFullBrowser }?.targetSlot
+        val isDailyGoal = reader != null && !reader.isFullBrowser && activeSlot == null
+
+        val bookmarkId = when {
+            activeSlot != null -> ReadingBookmarkCodec.bookmarkIdForSlot(activeSlot)
+            isDailyGoal -> ReadingBookmarkCodec.bookmarkIdForDailyGoal()
+            ayahNumber != null -> ReadingBookmarkCodec.bookmarkIdForAyah(safePage, surahNumber, ayahNumber)
+            else -> ReadingBookmarkCodec.bookmarkIdForGeneralPage(safePage)
+        }
+        val surahName = QuranSpotCheckCatalog.surahs
+            .firstOrNull { it.number == surahNumber }?.englishName ?: "Surah $surahNumber"
+        val label = when {
+            activeSlot != null -> "${activeSlot.displayName} Reading • p. $safePage"
+            isDailyGoal -> "Today's Reading • p. $safePage"
+            ayahNumber != null -> "$surahName : $ayahNumber"
+            else -> "$surahName • p. $safePage"
+        }
+
+        val currentList = readingBookmarks.value
+        val existingExact = currentList.firstOrNull { it.id == bookmarkId && it.madaniPage == safePage }
+        val updated = if (existingExact != null) {
+            onRemoved?.invoke()
+            currentList.filterNot { it.id == bookmarkId }
+        } else {
+            onSaved?.invoke()
+            listOf(
+                ReadingBookmark(
+                    id = bookmarkId,
+                    label = label,
+                    prayerSlot = activeSlot,
+                    madaniPage = safePage,
+                    displayPage = safePage,
+                    surahNumber = surahNumber,
+                    ayahNumber = ayahNumber,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            ) + currentList.filterNot { it.id == bookmarkId }
+        }
+        viewModelScope.launch {
+            repository.saveReadingBookmarks(updated)
+        }
+    }
+
+    fun removeReadingBookmark(id: String) {
+        val updated = readingBookmarks.value.filterNot { it.id == id }
+        viewModelScope.launch {
+            repository.saveReadingBookmarks(updated)
+        }
+    }
+
+    fun openQuranReaderFromBookmark(bookmark: ReadingBookmark) {
+        val state = uiState.value as? KhatmFlowUiState.Dashboard
+        val slot = bookmark.prayerSlot
+        if (slot != null && state != null) {
+            val assignment = state.summary.prayerAssignments.firstOrNull { it.slot == slot }
+            if (assignment != null && assignment.pageCount > 0) {
+                openQuranReader(
+                    slot = slot,
+                    displayStartPage = assignment.startPage,
+                    displayEndPage = assignment.endPage,
+                    initialMadaniPage = bookmark.madaniPage
+                )
+                return
+            }
+        }
+        openFullMushafBrowser(initialPage = bookmark.madaniPage)
+    }
+
+    fun recordRecentRead(madaniPage: Int) {
+        val safePage = madaniPage.coerceIn(1, 604)
+        val surahNum = _quranIndex.value?.surahsOnPage(safePage)?.firstOrNull() ?: return
+        val surahName = QuranSpotCheckCatalog.surahs
+            .firstOrNull { it.number == surahNum }?.englishName ?: "Surah $surahNum"
+        val current = recentReads.value
+        if (current.firstOrNull()?.surahNumber == surahNum && current.firstOrNull()?.madaniPage == safePage) return
+        val updated = (listOf(RecentReadEntry(safePage, surahNum, surahName, System.currentTimeMillis())) +
+            current.filterNot { it.surahNumber == surahNum }).take(8)
+        viewModelScope.launch {
+            repository.saveRecentReads(updated)
+        }
+    }
+
+    fun toggleDuaBookmark(duaId: String) {
+        val current = duaBookmarkIds.value
+        val updated = if (duaId in current) current - duaId else current + duaId
+        viewModelScope.launch {
+            repository.saveDuaBookmarkIds(updated)
+        }
     }
 
     fun openSurahAlKahf() {
@@ -1161,14 +1358,19 @@ class KhatmFlowViewModel(
         val reader = _quranReaderState.value ?: return
         val state = uiState.value as? KhatmFlowUiState.Dashboard
         if (!reader.isFullBrowser && state != null && !state.plan.isPaused) {
-            if (reader.targetSlot != null) {
+            val idToClear = if (reader.targetSlot != null) {
                 if (reader.targetSlot !in state.plan.completedPrayers) {
                     togglePrayer(reader.targetSlot)
                 }
+                ReadingBookmarkCodec.bookmarkIdForSlot(reader.targetSlot)
             } else {
                 if (!state.plan.singleDailyCompleted) {
                     toggleSingleDailyComplete()
                 }
+                ReadingBookmarkCodec.bookmarkIdForDailyGoal()
+            }
+            if (readingBookmarks.value.any { it.id == idToClear }) {
+                removeReadingBookmark(idToClear)
             }
         }
         _quranReaderState.value = null

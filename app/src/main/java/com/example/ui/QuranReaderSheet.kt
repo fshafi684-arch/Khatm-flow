@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,6 +41,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -174,6 +177,9 @@ fun QuranReaderSheet(
     onDownloadSurahsBatch: (List<Int>, String) -> Unit,
     onOpenAudioManager: () -> Unit,
     onOpenSettings: (() -> Unit)? = null,
+    bookmarkedMadaniPages: Set<Int> = emptySet(),
+    onToggleBookmarkCurrentPage: (madaniPage: Int, surahNumber: Int) -> Unit = { _, _ -> },
+    onPageViewed: (Int) -> Unit = {},
     onRetry: () -> Unit,
     onFinishAndMarkComplete: () -> Unit,
     onDismiss: () -> Unit
@@ -282,6 +288,9 @@ fun QuranReaderSheet(
             onSelectPageIndex(visibleListIndex)
         }
     }
+    LaunchedEffect(currentPageNum) {
+        onPageViewed(currentPageNum)
+    }
     LaunchedEffect(currentPageNum, currentPageContent != null) {
         if (currentPageContent != null && currentPageNum !in verifiedMadaniPages) {
             while (secondsOnPage < 20) {
@@ -376,6 +385,18 @@ fun QuranReaderSheet(
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
+                        }
+
+                        val isBookmarkedHere = currentPageNum in bookmarkedMadaniPages
+                        IconButton(
+                            onClick = { onToggleBookmarkCurrentPage(currentPageNum, primarySurahNumber) },
+                            modifier = Modifier.testTag("reader_bookmark_page_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarkedHere) Icons.Filled.Bookmark else Icons.Filled.BookmarkAdd,
+                                contentDescription = "Bookmark page $currentPageNum",
+                                tint = if (isBookmarkedHere) Color(0xFF00A878) else palette.chromeContent
+                            )
                         }
 
                         IconButton(
@@ -533,6 +554,43 @@ fun QuranReaderSheet(
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        // Slim right-edge vertical pill scroll progress indicator matching Screenshot 1
+                        val scrollFraction by remember {
+                            derivedStateOf {
+                                val layoutInfo = listState.layoutInfo
+                                val total = layoutInfo.totalItemsCount
+                                if (total <= 1) return@derivedStateOf 0f
+                                val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull()
+                                val partial = if (visibleItem != null && visibleItem.size > 0) {
+                                    (-visibleItem.offset).toFloat() / visibleItem.size.toFloat()
+                                } else 0f
+                                ((visibleItem?.index ?: 0) + partial).div((total - 1).coerceAtLeast(1)).coerceIn(0f, 1f)
+                            }
+                        }
+                        if (readerState.madaniPages.size > 1 || listState.canScrollForward || listState.canScrollBackward) {
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .fillMaxHeight()
+                                    .padding(vertical = 12.dp, horizontal = 4.dp)
+                                    .width(6.dp)
+                                    .testTag("reader_scroll_indicator")
+                            ) {
+                                val thumbHeight = 52.dp
+                                val trackTravel = (maxHeight - thumbHeight).coerceAtLeast(0.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = trackTravel * scrollFraction)
+                                        .width(5.dp)
+                                        .height(thumbHeight)
+                                        .background(
+                                            color = palette.inkMuted.copy(alpha = 0.55f),
+                                            shape = CircleShape
+                                        )
+                                )
                             }
                         }
                     }

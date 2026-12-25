@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.domain.HijriCalendarHelper
 import com.example.domain.PrayerTimesHelper
 import com.example.model.PrayerSlot
 import com.example.model.PrayerTimesCache
@@ -31,6 +32,12 @@ interface AladhanApiService {
         @Query("city") city: String,
         @Query("country") country: String,
         @Query("method") method: Int = 2
+    ): ResponseBody
+
+    @GET("v1/gToH/{date}")
+    suspend fun getGregorianToHijri(
+        @Path("date") dateDdMmYyyy: String,
+        @Query("calendarMethod") calendarMethod: String = "UAQ"
     ): ResponseBody
 }
 
@@ -85,6 +92,16 @@ class KhatmFlowNetworkClient {
         }
     }
 
+    suspend fun fetchUmmAlQuraHijriDate(
+        gregorianIso: String
+    ): Result<HijriCalendarHelper.SyncedHijriCache> = withContext(Dispatchers.IO) {
+        runCatching {
+            val param = HijriCalendarHelper.toAladhanDateParam(gregorianIso)
+            val raw = aladhanService.getGregorianToHijri(param, "UAQ").string()
+            parseAladhanHijri(raw, gregorianIso)
+        }
+    }
+
     suspend fun fetchQuranPage(pageNumber: Int): Result<QuranPageContent> = withContext(Dispatchers.IO) {
         runCatching {
             val clampedPage = pageNumber.coerceIn(1, 604)
@@ -130,6 +147,33 @@ class KhatmFlowNetworkClient {
                 dateIso = dateIso,
                 timings24h = parsed,
                 isFromNetwork = true
+            )
+        }
+
+        fun parseAladhanHijri(
+            rawJson: String,
+            gregorianIso: String,
+            nowMillis: Long = System.currentTimeMillis()
+        ): HijriCalendarHelper.SyncedHijriCache {
+            val root = JSONObject(rawJson)
+            val hijri = root.getJSONObject("data").getJSONObject("hijri")
+            val day = hijri.optString("day").trim().toIntOrNull()
+                ?: hijri.getInt("day")
+            val month = hijri.getJSONObject("month").getInt("number")
+            val year = hijri.optString("year").trim().toIntOrNull()
+                ?: hijri.getInt("year")
+            require(year in 1300..1600 && month in 1..12 && day in 1..30) {
+                "Invalid Hijri date payload from Aladhan"
+            }
+            return HijriCalendarHelper.SyncedHijriCache(
+                gregorianIso = gregorianIso,
+                hijriDate = HijriCalendarHelper.HijriDate(
+                    year = year,
+                    month = month,
+                    day = day
+                ),
+                source = "Umm al-Qura (Synced)",
+                syncedAtMillis = nowMillis
             )
         }
 

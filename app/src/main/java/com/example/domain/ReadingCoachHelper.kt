@@ -194,6 +194,41 @@ object ReadingCoachHelper {
         }
     }
 
+    fun buildPrayerSlotNotificationCopy(
+        language: AppLanguage,
+        firstName: String,
+        slot: PrayerSlot,
+        pagesRangeLabel: String?,
+        completedCount: Int,
+        totalSlots: Int = 5
+    ): Pair<String, String> {
+        val namePart = if (firstName.isNotBlank()) ", $firstName" else ""
+        val slotName = localizedSlotName(language, slot)
+        val progress = "$completedCount/$totalSlots"
+        return when (language) {
+            AppLanguage.ENGLISH -> {
+                val pagesPart = if (!pagesRangeLabel.isNullOrBlank()) " (Pages $pagesRangeLabel)" else ""
+                "Time for $slotName Quran Reading$namePart" to
+                    "Reminder ($progress today): Read your $slotName portion$pagesPart right after prayer—just 2 pages before & 2 after builds a lifelong habit."
+            }
+            AppLanguage.AMHARIC -> {
+                val pagesPart = if (!pagesRangeLabel.isNullOrBlank()) " (ገጽ $pagesRangeLabel)" else ""
+                "የ$slotName የቁርዓን ንባብ ሰዓት$namePart" to
+                    "ማስታወሻ (ዛሬ $progress)፡ ከ$slotName ሶላት በኋላ የዕለት ድርሻዎን$pagesPart ያንብቡ።"
+            }
+            AppLanguage.OROMIC -> {
+                val pagesPart = if (!pagesRangeLabel.isNullOrBlank()) " (Fuula $pagesRangeLabel)" else ""
+                "Yeroo Dubbisa Qur'aanaa $slotName$namePart" to
+                    "Yaadachiisa (har'a $progress): Salaata $slotName booda kutaa kee$pagesPart dubbisi."
+            }
+            AppLanguage.ARABIC -> {
+                val pagesPart = if (!pagesRangeLabel.isNullOrBlank()) " (صفحة $pagesRangeLabel)" else ""
+                "حان وقت ورد $slotName$namePart" to
+                    "تذكير ($progress اليوم): اقرأ ورد $slotName$pagesPart بعد الصلاة—المداومة على ٥ أوقات يومياً تبني عادة راسخة."
+            }
+        }
+    }
+
     private fun localizedSlotName(language: AppLanguage, slot: PrayerSlot): String = when (language) {
         AppLanguage.ENGLISH -> when (slot) {
             PrayerSlot.FAJR -> "Fajr"

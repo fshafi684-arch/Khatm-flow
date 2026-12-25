@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Mosque
 import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,8 +58,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.GroupKhatmFirestoreRepository
 import com.example.domain.DateHelper
+import com.example.domain.KhatmNotificationCatalog
 import com.example.domain.PrayerTimesHelper
 import com.example.domain.ReadingCoachHelper
+import com.example.model.KhatmNotificationAction
 import com.example.notifications.KhatmNotificationHelper
 import com.example.ui.AudioManagerSheet
 import com.example.ui.DashboardScreen
@@ -70,6 +73,8 @@ import com.example.ui.KhatmFlowViewModel
 import com.example.ui.LanguageSelectorDialog
 import com.example.ui.LiveGroupKhatmScreen
 import com.example.ui.LocalAppStrings
+import com.example.ui.NearbyMosquesScreen
+import com.example.ui.NotificationsInboxScreen
 import com.example.ui.QuranAudioViewModel
 import com.example.ui.QuranReaderSheet
 import com.example.ui.RoadmapScreen
@@ -99,6 +104,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Required for Firebase AI Logic App Check attestation before any UI, ViewModel, or Firebase call.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         KhatmNotificationHelper.ensureChannel(this)
         if (intent?.getBooleanExtra(KhatmNotificationHelper.EXTRA_OPEN_SURAH_KAHF, false) == true) {
@@ -118,11 +125,24 @@ class MainActivity : ComponentActivity() {
             val verifiedMadaniPages by viewModel.verifiedMadaniPages.collectAsStateWithLifecycle()
             val mushafCachedCounts by viewModel.mushafCachedCounts.collectAsStateWithLifecycle()
             val mushafDownloadProgress by viewModel.mushafDownloadProgress.collectAsStateWithLifecycle()
+            val readNotificationIds by viewModel.readNotificationIds.collectAsStateWithLifecycle()
+            val readingBookmarks by viewModel.readingBookmarks.collectAsStateWithLifecycle()
+            val recentReads by viewModel.recentReads.collectAsStateWithLifecycle()
+            val duaBookmarkIds by viewModel.duaBookmarkIds.collectAsStateWithLifecycle()
+            val isRefreshingHijri by viewModel.isRefreshingHijri.collectAsStateWithLifecycle()
+            val mosqueMapStyle by viewModel.mosqueMapStyle.collectAsStateWithLifecycle()
             val audioPlaybackState by audioViewModel.playbackState.collectAsStateWithLifecycle()
             val audioDownloadState by audioViewModel.downloadState.collectAsStateWithLifecycle()
             var showResetDialog by remember { mutableStateOf(false) }
             var showSettingsDialog by remember { mutableStateOf(false) }
             var showLanguageDialog by remember { mutableStateOf(false) }
+            var showNotificationsInbox by remember { mutableStateOf(false) }
+            var showNearbyMosques by remember { mutableStateOf(false) }
+            var showQuranHub by remember { mutableStateOf(false) }
+            var showQibla by remember { mutableStateOf(false) }
+            var showDuaDhikr by remember { mutableStateOf(false) }
+            var showMuslimAi by remember { mutableStateOf(false) }
+            var showBookmarks by remember { mutableStateOf(false) }
             var showAudioManagerSheet by remember { mutableStateOf(false) }
             var showSelectMushafFromSettings by remember { mutableStateOf(false) }
             val snackbarHostState = remember { SnackbarHostState() }
@@ -149,12 +169,19 @@ class MainActivity : ComponentActivity() {
                 audioViewModel.syncSelectedReciter(uiState.settings.selectedReciterId)
             }
 
+            val currentPrayerTimes = (uiState as? KhatmFlowUiState.Dashboard)?.prayerTimes
             LaunchedEffect(
                 uiState.settings.notificationsEnabled,
+                uiState.settings.fiveDailyRemindersEnabled,
                 uiState.settings.jumuahKahfReminderEnabled,
-                uiState.settings.missedPrayerReminderEnabled
+                uiState.settings.missedPrayerReminderEnabled,
+                currentPrayerTimes?.timings24h
             ) {
-                KhatmNotificationHelper.scheduleDailyReminders(context, uiState.settings)
+                KhatmNotificationHelper.scheduleDailyReminders(
+                    context = context,
+                    settings = uiState.settings,
+                    prayerTimes = currentPrayerTimes
+                )
             }
 
             LaunchedEffect(pendingOpenSurahKahf, uiState) {
@@ -188,6 +215,27 @@ class MainActivity : ComponentActivity() {
                     LocalLayoutDirection provides layoutDirection
                 ) {
                     val dashboardState = uiState as? KhatmFlowUiState.Dashboard
+                    val todayDateLabel = remember { KhatmNotificationCatalog.formatCompactDateLabel() }
+                    val inboxNotifications = remember(
+                        activeLanguage,
+                        dashboardState?.ramadanCountdownDays,
+                        dashboardState?.isFridayToday,
+                        dashboardState?.plan?.completedPrayers,
+                        uiState.settings.fiveDailyRemindersEnabled,
+                        todayDateLabel
+                    ) {
+                        KhatmNotificationCatalog.buildNotifications(
+                            language = activeLanguage,
+                            ramadanCountdownDays = dashboardState?.ramadanCountdownDays ?: 0,
+                            isFridayToday = dashboardState?.isFridayToday ?: ReadingCoachHelper.isFriday(),
+                            completedPrayersToday = dashboardState?.plan?.completedPrayers?.size ?: 0,
+                            fiveDailyEnabled = uiState.settings.notificationsEnabled && uiState.settings.fiveDailyRemindersEnabled,
+                            currentDateLabel = todayDateLabel
+                        )
+                    }
+                    val unreadNotificationsCount = remember(inboxNotifications, readNotificationIds) {
+                        inboxNotifications.count { it.id !in readNotificationIds }
+                    }
 
                     Box(modifier = Modifier.fillMaxSize()) {
                     Scaffold(
@@ -277,13 +325,10 @@ class MainActivity : ComponentActivity() {
                                 )
 
                                 NavigationBarItem(
-                                    selected = false,
+                                    selected = showQuranHub,
                                     onClick = {
-                                        val targetPage = PrayerTimesHelper.mapToMadaniPage(
-                                            dashboardState.plan.currentPage.coerceAtLeast(1),
-                                            dashboardState.plan.mushafPages
-                                        )
-                                        viewModel.openFullMushafBrowser(initialPage = targetPage)
+                                        viewModel.ensureBundledQuranLoaded()
+                                        showQuranHub = true
                                     },
                                     alwaysShowLabel = false,
                                     modifier = Modifier.testTag("nav_tab_mushaf"),
@@ -314,6 +359,24 @@ class MainActivity : ComponentActivity() {
                                         )
                                     },
                                     colors = NavigationBarItemDefaults.colors(
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                                    )
+                                )
+
+                                NavigationBarItem(
+                                    selected = showNearbyMosques,
+                                    onClick = { showNearbyMosques = true },
+                                    alwaysShowLabel = false,
+                                    modifier = Modifier.testTag("nav_tab_mosques"),
+                                    icon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Mosque,
+                                            contentDescription = "Nearby Mosques"
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                         indicatorColor = MaterialTheme.colorScheme.primaryContainer
                                     )
@@ -391,7 +454,9 @@ class MainActivity : ComponentActivity() {
                                                 onDismissResumeDialog = viewModel::dismissResumeDialog,
                                                 onTogglePrayer = viewModel::togglePrayer,
                                                 onToggleSingleDaily = viewModel::toggleSingleDailyComplete,
-                                                onOpenQuranReader = viewModel::openQuranReader,
+                                                onOpenQuranReader = { slot, start, end ->
+                                                    viewModel.openQuranReader(slot, start, end)
+                                                },
                                                 onOpenSurahAlKahf = viewModel::openSurahAlKahf,
                                                 onUpdateManualPage = viewModel::updateManualPage,
                                                 onRedistributeMissedPages = viewModel::redistributeMissedPages,
@@ -399,6 +464,19 @@ class MainActivity : ComponentActivity() {
                                                 onSimulateNextDay = viewModel::simulateNextDay,
                                                 onResetSimulatedDate = viewModel::resetSimulatedDate,
                                                 onClearPageError = viewModel::clearPageInputError,
+                                                unreadNotificationsCount = unreadNotificationsCount,
+                                                onOpenNotifications = { showNotificationsInbox = true },
+                                                onOpenNearbyMosques = { showNearbyMosques = true },
+                                                readingBookmarks = readingBookmarks,
+                                                onOpenQuranHub = {
+                                                    viewModel.ensureBundledQuranLoaded()
+                                                    showQuranHub = true
+                                                },
+                                                onOpenQibla = { showQibla = true },
+                                                onOpenDuaDhikr = { showDuaDhikr = true },
+                                                onOpenMuslimAi = { showMuslimAi = true },
+                                                onOpenBookmarks = { showBookmarks = true },
+                                                onResumeBookmark = { bm -> viewModel.openQuranReaderFromBookmark(bm) },
                                                 onOpenLanguageSelector = { showLanguageDialog = true },
                                                 onOpenSettings = { showSettingsDialog = true },
                                                 onRequestResetPlan = { showResetDialog = true }
@@ -601,6 +679,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onUpdateFirstName = viewModel::setUserFirstName,
                         onToggleNotifications = viewModel::setNotificationsEnabled,
+                        onToggleFiveDailyReminders = viewModel::setFiveDailyRemindersEnabled,
                         onToggleJumuahReminder = viewModel::setJumuahKahfReminderEnabled,
                         onToggleMissedPrayerReminder = viewModel::setMissedPrayerReminderEnabled,
                         onSendTestNotification = {
@@ -609,6 +688,18 @@ class MainActivity : ComponentActivity() {
                                     context = context,
                                     language = activeLanguage,
                                     firstName = resolvedFirstName
+                                )
+                            } else if (uiState.settings.fiveDailyRemindersEnabled) {
+                                val nextSlot = dashboardState?.nextUpcomingPrayer ?: com.example.model.PrayerSlot.FAJR
+                                val assignment = dashboardState?.summary?.prayerAssignments?.firstOrNull { it.slot == nextSlot }
+                                val rangeLabel = assignment?.takeIf { it.pageCount > 0 }?.let { "${it.startPage}–${it.endPage}" }
+                                KhatmNotificationHelper.postPrayerSlotReadingNotification(
+                                    context = context,
+                                    language = activeLanguage,
+                                    firstName = resolvedFirstName,
+                                    slot = nextSlot,
+                                    pagesRangeLabel = rangeLabel,
+                                    completedCount = dashboardState?.plan?.completedPrayers?.size ?: 0
                                 )
                             } else {
                                 val missed = dashboardState?.missedPrayersToday?.ifEmpty {
@@ -642,7 +733,10 @@ class MainActivity : ComponentActivity() {
                             showAudioManagerSheet = true
                         },
                         onSelectLanguage = viewModel::setAppLanguage,
-                        onSelectHijriOffset = viewModel::setHijriOffset,
+                        hijriDateText = dashboardState?.hijriDateText ?: "",
+                        isHijriLiveSynced = dashboardState?.isHijriLiveSynced ?: false,
+                        isRefreshingHijri = isRefreshingHijri,
+                        onRefreshHijriDate = { viewModel.refreshHijriDate(showMessage) },
                         onSelectCityPreset = viewModel::selectCityPreset,
                         onFetchManualCity = viewModel::updateManualCityPrayerTimes,
                         onLocationDetected = viewModel::updateLocationCoordinatesPrayerTimes,
@@ -661,6 +755,152 @@ class MainActivity : ComponentActivity() {
                             showLanguageDialog = false
                         },
                         onDismiss = { showLanguageDialog = false }
+                    )
+                }
+
+                if (showNotificationsInbox) {
+                    val effectiveIso = dashboardState?.effectiveDateIso ?: DateHelper.todayIso()
+                    val prayerTimesForInbox = dashboardState?.prayerTimes
+                        ?: PrayerTimesHelper.fallbackTimingsForPreset(uiState.settings.cityPreset, effectiveIso)
+                    NotificationsInboxScreen(
+                        notifications = inboxNotifications,
+                        readNotificationIds = readNotificationIds,
+                        prayerTimes = prayerTimesForInbox,
+                        notificationsEnabled = uiState.settings.notificationsEnabled,
+                        fiveDailyRemindersEnabled = uiState.settings.fiveDailyRemindersEnabled,
+                        completedPrayersToday = dashboardState?.plan?.completedPrayers?.size ?: 0,
+                        onToggleFiveDailyReminders = viewModel::setFiveDailyRemindersEnabled,
+                        onMarkRead = viewModel::markNotificationRead,
+                        onMarkAllRead = viewModel::markAllNotificationsRead,
+                        onExecuteAction = { item ->
+                            when (item.action) {
+                                KhatmNotificationAction.OPEN_SURAH_PAGE -> {
+                                    showNotificationsInbox = false
+                                    viewModel.openFullMushafBrowser(initialPage = item.targetPage ?: 1)
+                                }
+                                KhatmNotificationAction.OPEN_CURRENT_READING -> {
+                                    showNotificationsInbox = false
+                                    val dash = dashboardState
+                                    if (dash != null) {
+                                        val nextSlot = dash.summary.prayerAssignments.firstOrNull { !it.isCompleted && it.pageCount > 0 }
+                                        if (nextSlot != null) {
+                                            viewModel.openQuranReader(nextSlot.slot, nextSlot.startPage, nextSlot.endPage)
+                                        } else {
+                                            viewModel.openQuranReaderAtPage(dash.summary.pageInCurrentMushaf.coerceAtLeast(1))
+                                        }
+                                    } else {
+                                        viewModel.openFullMushafBrowser(initialPage = 1)
+                                    }
+                                }
+                                KhatmNotificationAction.OPEN_REMINDERS_SETTINGS -> {
+                                    showSettingsDialog = true
+                                }
+                                KhatmNotificationAction.OPEN_AUDIO_MANAGER -> {
+                                    viewModel.ensureBundledQuranLoaded()
+                                    showAudioManagerSheet = true
+                                }
+                                KhatmNotificationAction.OPEN_MUSHAF_SELECTOR -> {
+                                    showSelectMushafFromSettings = true
+                                }
+                                KhatmNotificationAction.OPEN_ROADMAP_TAB -> {
+                                    showNotificationsInbox = false
+                                    viewModel.selectTab(DashboardTab.ROADMAP)
+                                }
+                                KhatmNotificationAction.OPEN_GROUP_TAB -> {
+                                    showNotificationsInbox = false
+                                    viewModel.selectTab(DashboardTab.GROUP)
+                                }
+                                KhatmNotificationAction.OPEN_GUIDE -> Unit
+                            }
+                        },
+                        onShowMessage = showMessage,
+                        onDismiss = { showNotificationsInbox = false }
+                    )
+                }
+
+                if (showNearbyMosques) {
+                    val effectiveIso = dashboardState?.effectiveDateIso ?: DateHelper.todayIso()
+                    val prayerTimesForMosques = dashboardState?.prayerTimes
+                        ?: PrayerTimesHelper.fallbackTimingsForPreset(uiState.settings.cityPreset, effectiveIso)
+                    NearbyMosquesScreen(
+                        selectedMapStyle = mosqueMapStyle,
+                        savedLat = uiState.settings.detectedLat,
+                        savedLon = uiState.settings.detectedLon,
+                        cityPreset = uiState.settings.cityPreset,
+                        locationLabel = prayerTimesForMosques.locationLabel,
+                        onSelectMapStyle = viewModel::setMosqueMapStyle,
+                        onLocationDetected = viewModel::updateLocationCoordinatesPrayerTimes,
+                        onShowMessage = showMessage,
+                        onDismiss = { showNearbyMosques = false }
+                    )
+                }
+
+                if (showQuranHub) {
+                    val currentMadani = dashboardState?.let {
+                        PrayerTimesHelper.mapToMadaniPage(it.plan.currentPage.coerceAtLeast(1), it.plan.mushafPages)
+                    } ?: 1
+                    com.example.ui.QuranMushafHubScreen(
+                        language = activeLanguage,
+                        quranIndex = quranIndex,
+                        recentReads = recentReads,
+                        bookmarks = readingBookmarks,
+                        currentPlanMadaniPage = currentMadani,
+                        onOpenPage = { page ->
+                            showQuranHub = false
+                            viewModel.openFullMushafBrowser(initialPage = page)
+                        },
+                        onOpenBookmarks = { showBookmarks = true },
+                        onDismiss = { showQuranHub = false }
+                    )
+                }
+
+                if (showQibla) {
+                    val effectiveIso = dashboardState?.effectiveDateIso ?: DateHelper.todayIso()
+                    val prayerTimesForQibla = dashboardState?.prayerTimes
+                        ?: PrayerTimesHelper.fallbackTimingsForPreset(uiState.settings.cityPreset, effectiveIso)
+                    com.example.ui.QiblaCompassScreen(
+                        language = activeLanguage,
+                        savedLat = uiState.settings.detectedLat,
+                        savedLon = uiState.settings.detectedLon,
+                        cityPreset = uiState.settings.cityPreset,
+                        locationLabel = prayerTimesForQibla.locationLabel,
+                        onLocationDetected = viewModel::updateLocationCoordinatesPrayerTimes,
+                        onShowMessage = showMessage,
+                        onDismiss = { showQibla = false }
+                    )
+                }
+
+                if (showDuaDhikr) {
+                    com.example.ui.DuaDhikrScreen(
+                        language = activeLanguage,
+                        bookmarkedIds = duaBookmarkIds,
+                        onToggleBookmark = viewModel::toggleDuaBookmark,
+                        onShowMessage = showMessage,
+                        onDismiss = { showDuaDhikr = false }
+                    )
+                }
+
+                if (showMuslimAi) {
+                    com.example.ui.MuslimAiScreen(
+                        language = activeLanguage,
+                        onDismiss = { showMuslimAi = false }
+                    )
+                }
+
+                if (showBookmarks) {
+                    com.example.ui.BookmarksScreen(
+                        language = activeLanguage,
+                        bookmarks = readingBookmarks,
+                        onResumeBookmark = { bm ->
+                            showBookmarks = false
+                            showQuranHub = false
+                            viewModel.openQuranReaderFromBookmark(bm)
+                        },
+                        onDeleteBookmark = { id ->
+                            viewModel.removeReadingBookmark(id)
+                            showMessage(com.example.ui.IslamicToolsStrings.bookmarkRemovedToast(activeLanguage))
+                        },
+                        onDismiss = { showBookmarks = false }
                     )
                 }
 
@@ -757,6 +997,20 @@ class MainActivity : ComponentActivity() {
                             showAudioManagerSheet = true
                         },
                         onOpenSettings = { showSettingsDialog = true },
+                        bookmarkedMadaniPages = readingBookmarks.map { it.madaniPage }.toSet(),
+                        onToggleBookmarkCurrentPage = { page, surah ->
+                            viewModel.toggleReadingBookmark(
+                                madaniPage = page,
+                                surahNumber = surah,
+                                onSaved = {
+                                    showMessage(com.example.ui.IslamicToolsStrings.bookmarkedSavedToast(activeLanguage, page))
+                                },
+                                onRemoved = {
+                                    showMessage(com.example.ui.IslamicToolsStrings.bookmarkRemovedToast(activeLanguage))
+                                }
+                            )
+                        },
+                        onPageViewed = viewModel::recordRecentRead,
                         onRetry = viewModel::retryReaderPage,
                         onFinishAndMarkComplete = viewModel::finishReadingAndMarkComplete,
                         onDismiss = viewModel::closeQuranReader

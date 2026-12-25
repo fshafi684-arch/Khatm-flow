@@ -89,10 +89,11 @@ object BackupAndGroupHelper {
 
         val settingsJson = JSONObject().apply {
             put("darkModeEnabled", backup.settings.darkModeEnabled)
-            put("hijriOffsetDays", backup.settings.hijriOffsetDays)
+            put("hijriOffsetDays", 0)
             put("appLanguage", backup.settings.appLanguage.code)
             put("userFirstName", backup.settings.userFirstName)
             put("notificationsEnabled", backup.settings.notificationsEnabled)
+            put("fiveDailyRemindersEnabled", backup.settings.fiveDailyRemindersEnabled)
             put("jumuahKahfReminderEnabled", backup.settings.jumuahKahfReminderEnabled)
             put("missedPrayerReminderEnabled", backup.settings.missedPrayerReminderEnabled)
             put("readerDisplayMode", backup.settings.readerDisplayMode.name)
@@ -160,10 +161,11 @@ object BackupAndGroupHelper {
         val settingsObj = root.optJSONObject("settings")
         val settings = AppSettings(
             darkModeEnabled = settingsObj?.optBoolean("darkModeEnabled", false) ?: false,
-            hijriOffsetDays = (settingsObj?.optInt("hijriOffsetDays", 0) ?: 0).coerceIn(-1, 1),
-            appLanguage = AppLanguage.fromCode(settingsObj?.optString("appLanguage", "en")),
+            hijriOffsetDays = 0,
+            appLanguage = AppLanguage.fromCode(settingsObj?.optString("appLanguage", "am")),
             userFirstName = settingsObj?.optString("userFirstName", "")?.take(24) ?: "",
             notificationsEnabled = settingsObj?.optBoolean("notificationsEnabled", true) ?: true,
+            fiveDailyRemindersEnabled = settingsObj?.optBoolean("fiveDailyRemindersEnabled", true) ?: true,
             jumuahKahfReminderEnabled = settingsObj?.optBoolean("jumuahKahfReminderEnabled", true) ?: true,
             missedPrayerReminderEnabled = settingsObj?.optBoolean("missedPrayerReminderEnabled", true) ?: true,
             readerDisplayMode = runCatching {
@@ -174,7 +176,7 @@ object BackupAndGroupHelper {
                 MushafPageTint.valueOf(settingsObj?.optString("mushafPageTint", MushafPageTint.PARCHMENT.name) ?: MushafPageTint.PARCHMENT.name)
             }.getOrDefault(MushafPageTint.PARCHMENT),
             selectedReciterId = settingsObj?.optString("selectedReciterId", "alzain")?.ifBlank { "alzain" } ?: "alzain",
-            tefsirLanguage = TefsirLanguage.fromCode(settingsObj?.optString("tefsirLanguage", "en")),
+            tefsirLanguage = TefsirLanguage.fromCode(settingsObj?.optString("tefsirLanguage", "am")),
             arabicFont = runCatching {
                 ArabicFontOption.valueOf(settingsObj?.optString("arabicFont", ArabicFontOption.AMIRI.name) ?: ArabicFontOption.AMIRI.name)
             }.getOrDefault(ArabicFontOption.AMIRI),

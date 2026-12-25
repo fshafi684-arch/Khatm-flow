@@ -28,16 +28,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Mosque
+import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Translate
@@ -94,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.DateHelper
 import com.example.domain.PrayerTimesHelper
+import com.example.domain.ReadingBookmark
 import com.example.domain.ReadingCoachHelper
 import com.example.model.AppLanguage
 import com.example.model.DailySplitMode
@@ -159,6 +166,16 @@ fun DashboardScreen(
     onSimulateNextDay: () -> Unit,
     onResetSimulatedDate: () -> Unit,
     onClearPageError: () -> Unit,
+    unreadNotificationsCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
+    onOpenNearbyMosques: () -> Unit = {},
+    readingBookmarks: List<ReadingBookmark> = emptyList(),
+    onOpenQuranHub: () -> Unit = {},
+    onOpenQibla: () -> Unit = {},
+    onOpenDuaDhikr: () -> Unit = {},
+    onOpenMuslimAi: () -> Unit = {},
+    onOpenBookmarks: () -> Unit = {},
+    onResumeBookmark: (ReadingBookmark) -> Unit = {},
     onOpenLanguageSelector: () -> Unit,
     onOpenSettings: () -> Unit,
     onRequestResetPlan: () -> Unit,
@@ -257,6 +274,28 @@ fun DashboardScreen(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
+                        onClick = onOpenNotifications,
+                        modifier = Modifier.testTag("dashboard_notifications_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Notifications,
+                                contentDescription = "Notifications",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            if (unreadNotificationsCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFD32F2F))
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(
                         onClick = onOpenLanguageSelector,
                         modifier = Modifier.testTag("dashboard_language_button")
                     ) {
@@ -320,6 +359,18 @@ fun DashboardScreen(
                 summary = summary,
                 ramadanCountdownDays = ramadanCountdownDays,
                 isDark = isDark
+            )
+
+            // Islamic Tools Quick-Access Grid (Al-Quran Hub, Muslim AI, Qibla, Dua & Dhikr, Bookmarks, Nearby Mosques)
+            IslamicToolsQuickGridCard(
+                language = appLanguage,
+                bookmarkCount = readingBookmarks.size,
+                onOpenQuranHub = onOpenQuranHub,
+                onOpenMuslimAi = onOpenMuslimAi,
+                onOpenQibla = onOpenQibla,
+                onOpenDuaDhikr = onOpenDuaDhikr,
+                onOpenBookmarks = onOpenBookmarks,
+                onOpenNearbyMosques = onOpenNearbyMosques
             )
 
             // Non-Judgmental Recalibration Banner (hidden when Paused, shown when behind >= 1 day)
@@ -413,19 +464,26 @@ fun DashboardScreen(
                                     !assignment.isCompleted &&
                                     assignment.slot == nextUpcomingPrayer &&
                                     assignment.pageCount > 0
+                                val slotBookmark = readingBookmarks.firstOrNull { it.prayerSlot == assignment.slot }
                                 PrayerAssignmentCard(
                                     assignment = assignment,
                                     prayerTime12h = formattedTime,
                                     isNextUpcoming = isNextUpcoming,
                                     isPaused = summary.isPaused,
                                     isDark = isDark,
+                                    bookmarkedPage = slotBookmark?.madaniPage,
+                                    language = appLanguage,
                                     onClick = { onTogglePrayer(assignment.slot) },
                                     onReadPagesClick = {
-                                        onOpenQuranReader(
-                                            assignment.slot,
-                                            assignment.startPage,
-                                            assignment.endPage
-                                        )
+                                        if (slotBookmark != null) {
+                                            onResumeBookmark(slotBookmark)
+                                        } else {
+                                            onOpenQuranReader(
+                                                assignment.slot,
+                                                assignment.startPage,
+                                                assignment.endPage
+                                            )
+                                        }
                                     }
                                 )
                             }
@@ -1322,6 +1380,8 @@ private fun PrayerAssignmentCard(
     isNextUpcoming: Boolean,
     isPaused: Boolean,
     isDark: Boolean,
+    bookmarkedPage: Int? = null,
+    language: AppLanguage = AppLanguage.AMHARIC,
     onClick: () -> Unit,
     onReadPagesClick: () -> Unit
 ) {
@@ -1492,17 +1552,159 @@ private fun PrayerAssignmentCard(
                     )
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.MenuBook,
+                        imageVector = if (bookmarkedPage != null) Icons.Filled.Bookmark else Icons.Filled.MenuBook,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = strings.readActionLabel(assignment.startPage, assignment.endPage),
+                        text = if (bookmarkedPage != null) {
+                            IslamicToolsStrings.resumeFromPage(language, bookmarkedPage)
+                        } else {
+                            strings.readActionLabel(assignment.startPage, assignment.endPage)
+                        },
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun IslamicToolsQuickGridCard(
+    language: AppLanguage,
+    bookmarkCount: Int,
+    onOpenQuranHub: () -> Unit,
+    onOpenMuslimAi: () -> Unit,
+    onOpenQibla: () -> Unit,
+    onOpenDuaDhikr: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenNearbyMosques: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = IslamicToolsStrings.toolsSectionTitle(language),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ToolTile(
+                    icon = Icons.Filled.MenuBook,
+                    label = IslamicToolsStrings.alQuranHubTitle(language),
+                    tint = DeepEmerald,
+                    tag = "tool_quran_hub",
+                    onClick = onOpenQuranHub,
+                    modifier = Modifier.weight(1f)
+                )
+                ToolTile(
+                    icon = Icons.Filled.AutoAwesome,
+                    label = IslamicToolsStrings.muslimAiTitle(language),
+                    tint = Color(0xFF6B3DF5),
+                    tag = "tool_muslim_ai",
+                    onClick = onOpenMuslimAi,
+                    modifier = Modifier.weight(1f)
+                )
+                ToolTile(
+                    icon = Icons.Filled.Explore,
+                    label = IslamicToolsStrings.qiblaTitle(language),
+                    tint = Color(0xFF00897B),
+                    tag = "tool_qibla",
+                    onClick = onOpenQibla,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                ToolTile(
+                    icon = Icons.Filled.VolunteerActivism,
+                    label = IslamicToolsStrings.duaDhikrTitle(language),
+                    tint = Color(0xFFD87A00),
+                    tag = "tool_dua_dhikr",
+                    onClick = onOpenDuaDhikr,
+                    modifier = Modifier.weight(1f)
+                )
+                ToolTile(
+                    icon = Icons.Filled.Bookmark,
+                    label = if (bookmarkCount > 0) {
+                        "${IslamicToolsStrings.bookmarksTitle(language)} ($bookmarkCount)"
+                    } else {
+                        IslamicToolsStrings.bookmarksTitle(language)
+                    },
+                    tint = Color(0xFF0097A7),
+                    tag = "tool_bookmarks",
+                    onClick = onOpenBookmarks,
+                    modifier = Modifier.weight(1f)
+                )
+                ToolTile(
+                    icon = Icons.Filled.Mosque,
+                    label = IslamicToolsStrings.nearbyMosquesTitle(language),
+                    tint = DeepEmerald,
+                    tag = "dashboard_nearby_mosques_card",
+                    onClick = onOpenNearbyMosques,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolTile(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = tint.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.22f)),
+        modifier = modifier
+            .heightIn(min = 72.dp)
+            .testTag(tag)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(24.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

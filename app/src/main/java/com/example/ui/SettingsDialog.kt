@@ -102,6 +102,7 @@ fun SettingsDialog(
     onSignOut: (() -> Unit)? = null,
     onUpdateFirstName: (String) -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
+    onToggleFiveDailyReminders: (Boolean) -> Unit = {},
     onToggleJumuahReminder: (Boolean) -> Unit,
     onToggleMissedPrayerReminder: (Boolean) -> Unit,
     onSendTestNotification: () -> Unit,
@@ -115,7 +116,10 @@ fun SettingsDialog(
     onDownloadTefsirLanguage: (TefsirLanguage) -> Unit,
     onSelectArabicFont: (ArabicFontOption) -> Unit,
     onOpenAudioManager: () -> Unit,
-    onSelectHijriOffset: (Int) -> Unit,
+    hijriDateText: String = "",
+    isHijriLiveSynced: Boolean = false,
+    isRefreshingHijri: Boolean = false,
+    onRefreshHijriDate: () -> Unit = {},
     onSelectCityPreset: (CityPreset) -> Unit,
     onFetchManualCity: (String, String) -> Unit,
     onLocationDetected: (Double, Double) -> Unit,
@@ -190,11 +194,11 @@ fun SettingsDialog(
         }
     }
 
-    val previewHijri = remember(effectiveDateIso, settings.hijriOffsetDays) {
-        HijriCalendarHelper.toHijri(effectiveDateIso, settings.hijriOffsetDays).formatted()
+    val previewHijri = remember(effectiveDateIso, hijriDateText) {
+        hijriDateText.ifBlank { HijriCalendarHelper.toHijri(effectiveDateIso).formatted() }
     }
-    val previewRamadanDays = remember(effectiveDateIso, settings.hijriOffsetDays) {
-        HijriCalendarHelper.daysUntilRamadan(effectiveDateIso, settings.hijriOffsetDays)
+    val previewRamadanDays = remember(effectiveDateIso) {
+        HijriCalendarHelper.daysUntilRamadan(effectiveDateIso)
     }
 
     AlertDialog(
@@ -324,6 +328,26 @@ fun SettingsDialog(
                     }
 
                     if (settings.notificationsEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("5× Daily Reading Reminders", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = "Remind after Fajr, Dhuhr, Asr, Maghrib & Isha",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.fiveDailyRemindersEnabled,
+                                onCheckedChange = onToggleFiveDailyReminders,
+                                modifier = Modifier.testTag("five_daily_reminder_switch")
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -979,90 +1003,94 @@ fun SettingsDialog(
 
                 HorizontalDivider()
 
-                // 3. Hijri Date Offset (-1 Day, 0 Days, +1 Day)
+                // 3. Official Umm al-Qura Hijri Calendar (Auto-Synced)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.NightlightRound,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = strings.settingsHijriOffset,
-                            style = MaterialTheme.typography.titleSmall
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NightlightRound,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Hijri Calendar (Umm al-Qura)",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        }
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = if (isHijriLiveSynced) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            }
+                        ) {
+                            Text(
+                                text = if (isHijriLiveSynced) "Auto-Synced" else "Built-in UAQ",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isHijriLiveSynced) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                     }
                     Text(
-                        text = strings.settingsHijriOffsetSubtitle,
+                        text = "Synced automatically online using the official Saudi Umm al-Qura calendar with built-in offline calculation.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(-1 to "-1 Day", 0 to "0 Days", 1 to "+1 Day").forEach { (offset, label) ->
-                            val selected = settings.hijriOffsetDays == offset
-                            Surface(
-                                onClick = { onSelectHijriOffset(offset) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("hijri_offset_$offset"),
-                                shape = MaterialTheme.shapes.small,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
 
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "Hijri Today: $previewHijri",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Text(
-                                text = "Ramadan countdown: $previewRamadanDays days",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Hijri Today: $previewHijri",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = "Ramadan countdown: $previewRamadanDays days",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            TextButton(
+                                onClick = onRefreshHijriDate,
+                                enabled = !isRefreshingHijri,
+                                modifier = Modifier.testTag("refresh_hijri_button")
+                            ) {
+                                if (isRefreshingHijri) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text("Sync")
+                                }
+                            }
                         }
                     }
                 }

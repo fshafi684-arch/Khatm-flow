@@ -234,20 +234,88 @@ class PacingCalculatorTest {
     }
 
     @Test
-    fun hijriOffset_shiftsHijriDateAndRamadanCountdown() {
-        val today = "2026-12-16"
-        val baseCountdown = com.example.domain.HijriCalendarHelper.daysUntilRamadan(today, 0)
-        val earlierMoon = com.example.domain.HijriCalendarHelper.daysUntilRamadan(today, 1)
-        val laterMoon = com.example.domain.HijriCalendarHelper.daysUntilRamadan(today, -1)
+    fun hijriCalendar_usesOfficialUmmAlQuraAndSyncedCache() {
+        val dec24 = com.example.domain.HijriCalendarHelper.toHijri("2026-12-24")
+        assertEquals(1448, dec24.year)
+        assertEquals(7, dec24.month)
+        assertEquals(15, dec24.day)
+        assertEquals("15 Rajab 1448 AH", dec24.formatted())
 
-        assertEquals(54, baseCountdown)
-        assertEquals(53, earlierMoon)
-        assertEquals(55, laterMoon)
+        val ramadanStart = com.example.domain.HijriCalendarHelper.toHijri("2027-02-08")
+        assertEquals(1448, ramadanStart.year)
+        assertEquals(9, ramadanStart.month)
+        assertEquals(1, ramadanStart.day)
+        assertEquals("1 Ramadan 1448 AH", ramadanStart.formatted())
 
-        val hijriBase = com.example.domain.HijriCalendarHelper.toHijri(today, 0)
-        val hijriPlusOne = com.example.domain.HijriCalendarHelper.toHijri(today, 1)
-        assertTrue(hijriBase.year >= 1448)
-        assertTrue(hijriBase.formatted() != hijriPlusOne.formatted())
+        val eidAlFitr = com.example.domain.HijriCalendarHelper.toHijri("2027-03-09")
+        assertEquals(1448, eidAlFitr.year)
+        assertEquals(10, eidAlFitr.month)
+        assertEquals(1, eidAlFitr.day)
+
+        assertEquals(46, com.example.domain.HijriCalendarHelper.daysUntilRamadan("2026-12-24"))
+        assertEquals(54, com.example.domain.HijriCalendarHelper.daysUntilRamadan("2026-12-16"))
+        assertEquals("24-12-2026", com.example.domain.HijriCalendarHelper.toAladhanDateParam("2026-12-24"))
+
+        val synced = com.example.domain.HijriCalendarHelper.SyncedHijriCache(
+            gregorianIso = "2026-12-24",
+            hijriDate = com.example.domain.HijriCalendarHelper.HijriDate(1448, 7, 16)
+        )
+        assertEquals("16 Rajab 1448 AH", com.example.domain.HijriCalendarHelper.toHijri("2026-12-24", synced).formatted())
+        assertEquals("15 Rajab 1448 AH", com.example.domain.HijriCalendarHelper.toHijri("2026-12-24", null).formatted())
+        assertTrue(com.example.domain.HijriCalendarHelper.isLiveSyncedForDate("2026-12-24", synced))
+    }
+
+    @Test
+    fun aladhanHijriAndOverpassMosques_parseCleanly() {
+        val sampleAladhan = """
+            {"code":200,"status":"OK","data":{"hijri":{"day":"15","month":{"number":7,"en":"Rajab"},"year":"1448"}}}
+        """.trimIndent()
+        val parsedHijri = com.example.data.KhatmFlowNetworkClient.parseAladhanHijri(sampleAladhan, "2026-12-24")
+        assertEquals("15 Rajab 1448 AH", parsedHijri.hijriDate.formatted())
+        assertEquals("2026-12-24", parsedHijri.gregorianIso)
+
+        val sampleOverpass = """
+            {
+              "elements": [
+                {
+                  "type": "way",
+                  "id": 2002,
+                  "center": {"lat": 9.0350, "lon": 38.7525},
+                  "tags": {"name": "Far Mosque", "addr:street": "Bole Road", "female": "yes"}
+                },
+                {
+                  "type": "node",
+                  "id": 1001,
+                  "lat": 9.0200,
+                  "lon": 38.7526,
+                  "tags": {
+                    "name": "Anwar Grand Mosque",
+                    "name:ar": "جامع الأنوار",
+                    "ablution": "yes",
+                    "wheelchair": "yes",
+                    "addr:city": "Addis Ababa"
+                  }
+                },
+                {
+                  "type": "node",
+                  "id": 1001,
+                  "lat": 9.0200,
+                  "lon": 38.7526,
+                  "tags": {"name": "Duplicate Anwar"}
+                }
+              ]
+            }
+        """.trimIndent()
+        val mosques = com.example.data.OverpassMosquesRepository.parseOverpassResponse(sampleOverpass, 9.0192, 38.7525)
+        assertEquals(2, mosques.size)
+        assertEquals("Anwar Grand Mosque", mosques[0].name)
+        assertEquals("جامع الأنوار", mosques[0].arabicName)
+        assertTrue(mosques[0].hasWudu)
+        assertTrue(mosques[0].wheelchairAccessible)
+        assertEquals("Far Mosque", mosques[1].name)
+        assertTrue(mosques[1].hasWomenSection)
+        assertTrue(mosques[0].distanceMeters < mosques[1].distanceMeters)
+        assertEquals(com.example.model.MosqueMapStyle.EMERALD, com.example.model.MosqueMapStyle.fromCode("EMERALD"))
     }
 
     @Test
@@ -271,7 +339,7 @@ class PacingCalculatorTest {
 
         assertEquals(45, restored.plan?.currentPage)
         assertEquals(true, restored.settings.darkModeEnabled)
-        assertEquals(1, restored.settings.hijriOffsetDays)
+        assertEquals(0, restored.settings.hijriOffsetDays)
         assertEquals(2, restored.simulatedDayOffset)
         assertEquals("Family Ramadan Khatm", restored.groupKhatm.circleName)
         assertEquals(10, restored.groupKhatm.claims.size)
@@ -404,7 +472,7 @@ class PacingCalculatorTest {
         assertEquals(com.example.model.AppLanguage.AMHARIC, com.example.model.AppLanguage.fromCode("am"))
         assertEquals(com.example.model.AppLanguage.OROMIC, com.example.model.AppLanguage.fromCode("om"))
         assertEquals(com.example.model.AppLanguage.ARABIC, com.example.model.AppLanguage.fromCode("ar"))
-        assertEquals(com.example.model.AppLanguage.ENGLISH, com.example.model.AppLanguage.fromCode("unknown"))
+        assertEquals(com.example.model.AppLanguage.AMHARIC, com.example.model.AppLanguage.fromCode("unknown"))
 
         assertFalse(com.example.model.AppLanguage.ENGLISH.isRtl)
         assertFalse(com.example.model.AppLanguage.AMHARIC.isRtl)
@@ -1034,5 +1102,166 @@ class PacingCalculatorTest {
         // Other editions leave pixels untouched
         assertEquals(gold, com.example.data.MushafPageRepository.recolorPixelForEdition(gold, com.example.model.MushafType.MADANI_TAJWEED))
         assertEquals(teal, com.example.data.MushafPageRepository.recolorPixelForEdition(teal, com.example.model.MushafType.UNICODE_TEXT))
+    }
+
+    @Test
+    fun notificationsInboxAndFiveDailyReminders_workAcrossLanguagesAndBackup() {
+        val items = com.example.domain.KhatmNotificationCatalog.buildNotifications(
+            language = com.example.model.AppLanguage.ENGLISH,
+            ramadanCountdownDays = 46,
+            isFridayToday = true,
+            completedPrayersToday = 2,
+            fiveDailyEnabled = true,
+            currentDateLabel = "2026 M12 24"
+        )
+        assertTrue("Expected >= 20 notification items, got ${items.size}", items.size >= 20)
+        assertEquals(items.size, items.map { it.id }.distinct().size)
+        assertTrue(items.any { it.id == "daily_5x_reading_checkin" && it.title.contains("2/5") })
+        assertTrue(items.any { it.id == "jumuah_kahf_live" && it.targetPage == 293 })
+        items.forEach { item ->
+            assertTrue("Blank title for ${item.id}", item.title.isNotBlank())
+            assertTrue("Blank button for ${item.id}", item.buttonLabel.isNotBlank())
+            assertTrue("Blank date for ${item.id}", item.dateLabel.isNotBlank())
+            if (item.action == com.example.model.KhatmNotificationAction.OPEN_GUIDE) {
+                assertTrue("Blank guideHeading for ${item.id}", !item.guideHeading.isNullOrBlank())
+                assertTrue("Blank guideBody for ${item.id}", !item.guideBody.isNullOrBlank())
+            }
+            if (item.action == com.example.model.KhatmNotificationAction.OPEN_SURAH_PAGE) {
+                assertTrue("Invalid targetPage for ${item.id}", (item.targetPage ?: 0) in 1..604)
+            }
+        }
+
+        // 5x daily prayer reminder schedule: +10 min after each prayer start, defaults when null
+        val defaults = com.example.domain.KhatmNotificationCatalog.buildFiveDailyReminderTimes(null)
+        assertEquals(5, defaults.size)
+        val cache = com.example.model.PrayerTimesCache(
+            locationLabel = "Addis Ababa",
+            dateIso = "2026-12-24",
+            timings24h = mapOf(
+                PrayerSlot.FAJR to "05:18",
+                PrayerSlot.DHUHR to "12:24",
+                PrayerSlot.ASR to "15:42",
+                PrayerSlot.MAGHRIB to "18:10",
+                PrayerSlot.ISHA to "23:55"
+            )
+        )
+        val shifted = com.example.domain.KhatmNotificationCatalog.buildFiveDailyReminderTimes(cache)
+        assertEquals(5 to 28, shifted[PrayerSlot.FAJR])
+        assertEquals(12 to 34, shifted[PrayerSlot.DHUHR])
+        assertEquals(15 to 52, shifted[PrayerSlot.ASR])
+        assertEquals(18 to 20, shifted[PrayerSlot.MAGHRIB])
+        assertEquals(0 to 5, shifted[PrayerSlot.ISHA])
+
+        // Round-trip alarm action kinds & localized copy for all 4 languages
+        PrayerSlot.entries.forEach { slot ->
+            val kind = com.example.notifications.KhatmNotificationHelper.kindForPrayerSlot(slot)
+            assertEquals(slot, com.example.notifications.KhatmNotificationHelper.prayerSlotForKind(kind))
+            com.example.model.AppLanguage.entries.forEach { lang ->
+                val (title, body) = com.example.domain.ReadingCoachHelper.buildPrayerSlotNotificationCopy(
+                    language = lang,
+                    firstName = "Amina",
+                    slot = slot,
+                    pagesRangeLabel = "1–4",
+                    completedCount = 3
+                )
+                assertTrue(title.isNotBlank() && body.contains("3/5"))
+            }
+        }
+
+        // Backup round-trips fiveDailyRemindersEnabled = false
+        val backup = com.example.domain.KhatmFlowBackupData(
+            plan = PacingCalculator.createDemoPlan("2026-12-24"),
+            groupKhatm = com.example.domain.BackupAndGroupHelper.defaultSampleGroupCircle(),
+            settings = com.example.model.AppSettings(fiveDailyRemindersEnabled = false),
+            simulatedDayOffset = 0
+        )
+        val restored = com.example.domain.BackupAndGroupHelper.importFromJson(
+            com.example.domain.BackupAndGroupHelper.exportToJson(backup)
+        ).getOrThrow()
+        assertFalse(restored.settings.fiveDailyRemindersEnabled)
+    }
+
+    @Test
+    fun amharicDefaultLanguage_andTefsirDefault_areAmharic() {
+        assertEquals(com.example.model.AppLanguage.AMHARIC, com.example.model.AppLanguage.fromCode(null))
+        assertEquals(com.example.model.AppLanguage.AMHARIC, com.example.model.AppLanguage.fromCode(""))
+        assertEquals(com.example.model.AppLanguage.AMHARIC, com.example.model.AppSettings().appLanguage)
+        assertEquals(com.example.model.TefsirLanguage.AMHARIC, com.example.model.TefsirLanguage.fromCode(null))
+        assertEquals(com.example.model.TefsirLanguage.AMHARIC, com.example.model.AppSettings().tefsirLanguage)
+        // Explicit English remains preserved when requested
+        assertEquals(com.example.model.AppLanguage.ENGLISH, com.example.model.AppLanguage.fromCode("en"))
+    }
+
+    @Test
+    fun qiblaCalculator_computesAccurateBearingAndDistance() {
+        // Addis Ababa (9.03, 38.74) -> Makkah (21.4225, 39.8262): ~4.8° N, ~1,383 km
+        val addisBearing = com.example.domain.QiblaCalculator.bearingDegreesFromNorth(9.03, 38.74)
+        val addisDist = com.example.domain.QiblaCalculator.distanceToKaabaKm(9.03, 38.74)
+        assertTrue("Expected Addis bearing ~4..8 deg, got $addisBearing", addisBearing in 3.0..9.0)
+        assertTrue("Expected Addis distance ~1370..1400 km, got $addisDist", addisDist in 1360.0..1410.0)
+        assertEquals("N", com.example.domain.QiblaCalculator.cardinalDirectionLabel(addisBearing))
+
+        // London (51.5074, -0.1278) -> Makkah: ~119° SE
+        val londonBearing = com.example.domain.QiblaCalculator.bearingDegreesFromNorth(51.5074, -0.1278)
+        assertTrue("Expected London bearing ~115..123 deg, got $londonBearing", londonBearing in 115.0..123.0)
+        assertEquals("SE", com.example.domain.QiblaCalculator.cardinalDirectionLabel(londonBearing))
+
+        // Wrap-around relative angle (-180..180]
+        val delta = com.example.domain.QiblaCalculator.relativeQiblaAngle(355f, 5.0)
+        assertTrue("Expected shortest positive turn +10 deg, got $delta", kotlin.math.abs(delta - 10f) < 0.01f)
+    }
+
+    @Test
+    fun duaDhikrCatalog_coversAll11CategoriesAndSearchWorks() {
+        val categories = com.example.data.DuaCategory.entries
+        assertEquals(11, categories.size)
+        categories.forEach { cat ->
+            val count = com.example.data.DuaDhikrCatalog.itemsForCategory(cat).size
+            assertTrue("Expected at least 1 dua in ${cat.name}", count >= 1)
+        }
+        assertTrue(com.example.data.DuaDhikrCatalog.search("Kursi").isNotEmpty())
+        assertTrue(com.example.data.DuaDhikrCatalog.search("ሶላት").isNotEmpty())
+    }
+
+    @Test
+    fun readingBookmarkCodec_roundTripsPrayerSlotBookmarksAndRecentReads() {
+        val bookmarks = listOf(
+            com.example.domain.ReadingBookmark(
+                id = com.example.domain.ReadingBookmarkCodec.bookmarkIdForSlot(PrayerSlot.FAJR),
+                label = "Fajr Reading • p. 4",
+                prayerSlot = PrayerSlot.FAJR,
+                madaniPage = 4,
+                displayPage = 4,
+                surahNumber = 2,
+                ayahNumber = null,
+                updatedAtMillis = 2000L
+            ),
+            com.example.domain.ReadingBookmark(
+                id = com.example.domain.ReadingBookmarkCodec.bookmarkIdForAyah(42, 2, 255),
+                label = "Al-Baqarah : 255",
+                prayerSlot = null,
+                madaniPage = 42,
+                displayPage = 42,
+                surahNumber = 2,
+                ayahNumber = 255,
+                updatedAtMillis = 1000L
+            )
+        )
+        val decoded = com.example.domain.ReadingBookmarkCodec.decodeBookmarks(
+            com.example.domain.ReadingBookmarkCodec.encodeBookmarks(bookmarks)
+        )
+        assertEquals(2, decoded.size)
+        assertEquals(PrayerSlot.FAJR, decoded[0].prayerSlot)
+        assertEquals(4, decoded[0].madaniPage)
+        assertEquals(255, decoded[1].ayahNumber)
+
+        val recent = listOf(
+            com.example.domain.RecentReadEntry(293, 18, "Al-Kahf", 5000L)
+        )
+        val decodedRecent = com.example.domain.ReadingBookmarkCodec.decodeRecentReads(
+            com.example.domain.ReadingBookmarkCodec.encodeRecentReads(recent)
+        )
+        assertEquals(1, decodedRecent.size)
+        assertEquals("Al-Kahf", decodedRecent[0].surahEnglishName)
     }
 }

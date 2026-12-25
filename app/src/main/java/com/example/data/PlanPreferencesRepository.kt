@@ -12,9 +12,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.BackupAndGroupHelper
 import com.example.domain.DateHelper
+import com.example.domain.HijriCalendarHelper
 import com.example.domain.KhatmFlowBackupData
 import com.example.domain.PacingCalculator
 import com.example.domain.PrayerTimesHelper
+import com.example.domain.ReadingBookmark
+import com.example.domain.ReadingBookmarkCodec
+import com.example.domain.RecentReadEntry
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.CityPreset
@@ -44,6 +48,7 @@ data class PersistedPlanState(
     val groupKhatm: GroupKhatmCircle,
     val settings: AppSettings,
     val prayerTimesCache: PrayerTimesCache,
+    val syncedHijriCache: HijriCalendarHelper.SyncedHijriCache? = null,
     val simulatedDayOffset: Int
 )
 
@@ -83,6 +88,8 @@ class PlanPreferencesRepository(private val context: Context) {
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val USER_FIRST_NAME = stringPreferencesKey("user_first_name")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
+        val FIVE_DAILY_REMINDERS_ENABLED = booleanPreferencesKey("five_daily_reminders_enabled")
+        val READ_NOTIFICATION_IDS = stringPreferencesKey("read_notification_ids")
         val JUMUAH_KAHF_REMINDER_ENABLED = booleanPreferencesKey("jumuah_kahf_reminder_enabled")
         val MISSED_PRAYER_REMINDER_ENABLED = booleanPreferencesKey("missed_prayer_reminder_enabled")
         val READER_DISPLAY_MODE = stringPreferencesKey("reader_display_mode")
@@ -100,6 +107,11 @@ class PlanPreferencesRepository(private val context: Context) {
         val SHOW_TRANSLATION_TEXT = booleanPreferencesKey("show_translation_text")
         val SHOW_TAFSIR_TEXT = booleanPreferencesKey("show_tafsir_text")
         val TAJWEED_ENABLED = booleanPreferencesKey("tajweed_enabled")
+        val SYNCED_HIJRI_JSON = stringPreferencesKey("synced_hijri_json")
+        val MOSQUE_MAP_STYLE = stringPreferencesKey("mosque_map_style")
+        val READING_BOOKMARKS_JSON = stringPreferencesKey("reading_bookmarks_json")
+        val RECENT_READS_JSON = stringPreferencesKey("recent_reads_json")
+        val DUA_BOOKMARK_IDS = stringPreferencesKey("dua_bookmark_ids")
     }
 
     val persistedStateFlow: Flow<PersistedPlanState> = context.khatmFlowDataStore.data.map { prefs ->
@@ -117,7 +129,7 @@ class PlanPreferencesRepository(private val context: Context) {
 
         val settings = AppSettings(
             darkModeEnabled = prefs[Keys.DARK_MODE_ENABLED] ?: false,
-            hijriOffsetDays = (prefs[Keys.HIJRI_OFFSET_DAYS] ?: 0).coerceIn(-1, 1),
+            hijriOffsetDays = 0,
             cityPreset = cityPreset,
             manualCity = prefs[Keys.MANUAL_CITY] ?: "Addis Ababa",
             manualCountry = prefs[Keys.MANUAL_COUNTRY] ?: "Ethiopia",
@@ -127,6 +139,7 @@ class PlanPreferencesRepository(private val context: Context) {
             appLanguage = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]),
             userFirstName = prefs[Keys.USER_FIRST_NAME] ?: "",
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
+            fiveDailyRemindersEnabled = prefs[Keys.FIVE_DAILY_REMINDERS_ENABLED] ?: true,
             jumuahKahfReminderEnabled = prefs[Keys.JUMUAH_KAHF_REMINDER_ENABLED] ?: true,
             missedPrayerReminderEnabled = prefs[Keys.MISSED_PRAYER_REMINDER_ENABLED] ?: true,
             readerDisplayMode = readerMode,
@@ -151,6 +164,7 @@ class PlanPreferencesRepository(private val context: Context) {
         val realTodayIso = DateHelper.todayIso()
         val prayerTimesCache = decodePrayerTimes(prefs[Keys.PRAYER_TIMES_JSON])
             ?: PrayerTimesHelper.fallbackTimingsForPreset(cityPreset, realTodayIso)
+        val syncedHijriCache = decodeSyncedHijri(prefs[Keys.SYNCED_HIJRI_JSON])
 
         val hasPlan = prefs[Keys.HAS_PLAN] ?: false
         if (!hasPlan) {
@@ -159,6 +173,7 @@ class PlanPreferencesRepository(private val context: Context) {
                 groupKhatm = groupKhatm,
                 settings = settings,
                 prayerTimesCache = prayerTimesCache,
+                syncedHijriCache = syncedHijriCache,
                 simulatedDayOffset = simulatedOffset
             )
         }
@@ -208,6 +223,7 @@ class PlanPreferencesRepository(private val context: Context) {
             groupKhatm = groupKhatm,
             settings = settings,
             prayerTimesCache = prayerTimesCache,
+            syncedHijriCache = syncedHijriCache,
             simulatedDayOffset = simulatedOffset
         )
     }
@@ -224,6 +240,19 @@ class PlanPreferencesRepository(private val context: Context) {
         }
     }
 
+    val readNotificationIdsFlow: Flow<Set<String>> = context.khatmFlowDataStore.data.map { prefs ->
+        (prefs[Keys.READ_NOTIFICATION_IDS] ?: "")
+            .split(",")
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
+    suspend fun saveReadNotificationIds(ids: Set<String>) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.READ_NOTIFICATION_IDS] = ids.sorted().joinToString(",")
+        }
+    }
+
     suspend fun saveSettings(settings: AppSettings) {
         context.khatmFlowDataStore.edit { prefs ->
             writeSettingsToPrefs(prefs, settings)
@@ -233,6 +262,55 @@ class PlanPreferencesRepository(private val context: Context) {
     suspend fun savePrayerTimesCache(cache: PrayerTimesCache) {
         context.khatmFlowDataStore.edit { prefs ->
             prefs[Keys.PRAYER_TIMES_JSON] = encodePrayerTimes(cache)
+        }
+    }
+
+    suspend fun saveSyncedHijriCache(cache: HijriCalendarHelper.SyncedHijriCache) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.SYNCED_HIJRI_JSON] = encodeSyncedHijri(cache)
+        }
+    }
+
+    val mosqueMapStyleCodeFlow: Flow<String> = context.khatmFlowDataStore.data.map { prefs ->
+        prefs[Keys.MOSQUE_MAP_STYLE] ?: "NORMAL"
+    }
+
+    suspend fun saveMosqueMapStyleCode(code: String) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.MOSQUE_MAP_STYLE] = code
+        }
+    }
+
+    val readingBookmarksFlow: Flow<List<ReadingBookmark>> = context.khatmFlowDataStore.data.map { prefs ->
+        ReadingBookmarkCodec.decodeBookmarks(prefs[Keys.READING_BOOKMARKS_JSON])
+    }
+
+    suspend fun saveReadingBookmarks(bookmarks: List<ReadingBookmark>) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.READING_BOOKMARKS_JSON] = ReadingBookmarkCodec.encodeBookmarks(bookmarks)
+        }
+    }
+
+    val recentReadsFlow: Flow<List<RecentReadEntry>> = context.khatmFlowDataStore.data.map { prefs ->
+        ReadingBookmarkCodec.decodeRecentReads(prefs[Keys.RECENT_READS_JSON])
+    }
+
+    suspend fun saveRecentReads(entries: List<RecentReadEntry>) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.RECENT_READS_JSON] = ReadingBookmarkCodec.encodeRecentReads(entries)
+        }
+    }
+
+    val duaBookmarkIdsFlow: Flow<Set<String>> = context.khatmFlowDataStore.data.map { prefs ->
+        (prefs[Keys.DUA_BOOKMARK_IDS] ?: "")
+            .split(",")
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
+    suspend fun saveDuaBookmarkIds(ids: Set<String>) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.DUA_BOOKMARK_IDS] = ids.sorted().joinToString(",")
         }
     }
 
@@ -282,7 +360,7 @@ class PlanPreferencesRepository(private val context: Context) {
         settings: AppSettings
     ) {
         prefs[Keys.DARK_MODE_ENABLED] = settings.darkModeEnabled
-        prefs[Keys.HIJRI_OFFSET_DAYS] = settings.hijriOffsetDays.coerceIn(-1, 1)
+        prefs[Keys.HIJRI_OFFSET_DAYS] = 0
         prefs[Keys.CITY_PRESET] = settings.cityPreset.name
         prefs[Keys.MANUAL_CITY] = settings.manualCity
         prefs[Keys.MANUAL_COUNTRY] = settings.manualCountry
@@ -294,6 +372,7 @@ class PlanPreferencesRepository(private val context: Context) {
         prefs[Keys.APP_LANGUAGE] = settings.appLanguage.code
         prefs[Keys.USER_FIRST_NAME] = settings.userFirstName.trim().take(24)
         prefs[Keys.NOTIFICATIONS_ENABLED] = settings.notificationsEnabled
+        prefs[Keys.FIVE_DAILY_REMINDERS_ENABLED] = settings.fiveDailyRemindersEnabled
         prefs[Keys.JUMUAH_KAHF_REMINDER_ENABLED] = settings.jumuahKahfReminderEnabled
         prefs[Keys.MISSED_PRAYER_REMINDER_ENABLED] = settings.missedPrayerReminderEnabled
         prefs[Keys.READER_DISPLAY_MODE] = settings.readerDisplayMode.name
@@ -364,6 +443,37 @@ class PlanPreferencesRepository(private val context: Context) {
                 dateIso = root.optString("dateIso", DateHelper.todayIso()),
                 timings24h = map,
                 isFromNetwork = root.optBoolean("isFromNetwork", true)
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeSyncedHijri(cache: HijriCalendarHelper.SyncedHijriCache): String {
+        return JSONObject().apply {
+            put("gregorianIso", cache.gregorianIso)
+            put("year", cache.hijriDate.year)
+            put("month", cache.hijriDate.month)
+            put("day", cache.hijriDate.day)
+            put("source", cache.source)
+            put("syncedAtMillis", cache.syncedAtMillis)
+        }.toString()
+    }
+
+    private fun decodeSyncedHijri(raw: String?): HijriCalendarHelper.SyncedHijriCache? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val root = JSONObject(raw)
+            val iso = root.optString("gregorianIso", "")
+            val year = root.optInt("year", 0)
+            val month = root.optInt("month", 0)
+            val day = root.optInt("day", 0)
+            if (iso.isBlank() || year !in 1300..1600 || month !in 1..12 || day !in 1..30) {
+                return@runCatching null
+            }
+            HijriCalendarHelper.SyncedHijriCache(
+                gregorianIso = iso,
+                hijriDate = HijriCalendarHelper.HijriDate(year = year, month = month, day = day),
+                source = root.optString("source", "Umm al-Qura (Synced)"),
+                syncedAtMillis = root.optLong("syncedAtMillis", 0L)
             )
         }.getOrNull()
     }

@@ -32,10 +32,10 @@ enum class AppLanguage(
 
     companion object {
         fun fromCode(code: String?): AppLanguage {
-            if (code.isNullOrBlank()) return ENGLISH
+            if (code.isNullOrBlank()) return AMHARIC
             return entries.firstOrNull {
                 it.code.equals(code, ignoreCase = true) || it.name.equals(code, ignoreCase = true)
-            } ?: ENGLISH
+            } ?: AMHARIC
         }
     }
 }
@@ -312,7 +312,7 @@ enum class TefsirLanguage(
 
     companion object {
         fun fromCode(code: String?): TefsirLanguage {
-            return entries.firstOrNull { it.code == code || it.name == code } ?: ENGLISH
+            return entries.firstOrNull { it.code == code || it.name == code } ?: AMHARIC
         }
     }
 }
@@ -345,16 +345,17 @@ data class AppSettings(
     val detectedLat: Double? = null,
     val detectedLon: Double? = null,
     val showQuranTranslation: Boolean = true,
-    val appLanguage: AppLanguage = AppLanguage.ENGLISH,
+    val appLanguage: AppLanguage = AppLanguage.AMHARIC,
     val userFirstName: String = "",
     val notificationsEnabled: Boolean = true,
+    val fiveDailyRemindersEnabled: Boolean = true,
     val jumuahKahfReminderEnabled: Boolean = true,
     val missedPrayerReminderEnabled: Boolean = true,
     val readerDisplayMode: ReaderDisplayMode = ReaderDisplayMode.MUSHAF,
     val mushafZoomScale: Float = 1.0f,
     val mushafPageTint: MushafPageTint = MushafPageTint.PARCHMENT,
     val selectedReciterId: String = "alzain",
-    val tefsirLanguage: TefsirLanguage = TefsirLanguage.ENGLISH,
+    val tefsirLanguage: TefsirLanguage = TefsirLanguage.AMHARIC,
     val arabicFont: ArabicFontOption = ArabicFontOption.AMIRI,
     val arabicFontSizeSp: Float = 24f,
     val tefsirFontSizeSp: Float = 15f,
