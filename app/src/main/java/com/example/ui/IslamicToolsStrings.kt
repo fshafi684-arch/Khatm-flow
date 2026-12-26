@@ -252,4 +252,233 @@ object IslamicToolsStrings {
         AppLanguage.OROMIC -> "Masjiidota"
         AppLanguage.ENGLISH -> "Mosques"
     }
+
+    fun tasbihTitle(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ተስቢሕ"
+        AppLanguage.ARABIC -> "التسبيح"
+        AppLanguage.OROMIC -> "Tasbiih"
+        AppLanguage.ENGLISH -> "Tasbih"
+    }
+
+    fun tasbihCounterHeader(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "የተስቢሕ ቆጣሪ"
+        AppLanguage.ARABIC -> "عداد التسبيح"
+        AppLanguage.OROMIC -> "Lakkooftuu Tasbiih"
+        AppLanguage.ENGLISH -> "Tasbih Counter"
+    }
+
+    fun tasbihBannerTag(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "አላህን ያስታውሱ"
+        AppLanguage.ARABIC -> "اذكر الله"
+        AppLanguage.OROMIC -> "Allaah Yaadadhaa"
+        AppLanguage.ENGLISH -> "Remember Allah"
+    }
+
+    fun tasbihBannerTitle(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "የተስቢሕ ቆጣሪ ይጀምሩ"
+        AppLanguage.ARABIC -> "ابدأ عداد التسبيح"
+        AppLanguage.OROMIC -> "Lakkooftuu Tasbiih Jalqabi"
+        AppLanguage.ENGLISH -> "Start Tasbih\nCounter"
+    }
+
+    fun tasbihBannerCta(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "አሁን ይጀምሩ"
+        AppLanguage.ARABIC -> "ابدأ الآن"
+        AppLanguage.OROMIC -> "Amma Jalqabi"
+        AppLanguage.ENGLISH -> "Get Started"
+    }
+
+    fun tasbihSetLabel(lang: AppLanguage, setNumber: Int): String = when (lang) {
+        AppLanguage.AMHARIC -> "ዙር፡ $setNumber"
+        AppLanguage.ARABIC -> "الجولة: $setNumber"
+        AppLanguage.OROMIC -> "Marsaa: $setNumber"
+        AppLanguage.ENGLISH -> "Set: $setNumber"
+    }
+
+    fun tasbihRangeLabel(lang: AppLanguage, target: Int): String = when {
+        target <= 0 -> when (lang) {
+            AppLanguage.AMHARIC -> "ገደብ፡ ∞"
+            AppLanguage.ARABIC -> "الهدف: ∞"
+            AppLanguage.OROMIC -> "Galma: ∞"
+            AppLanguage.ENGLISH -> "Range: ∞"
+        }
+        else -> when (lang) {
+            AppLanguage.AMHARIC -> "ገደብ፡ $target"
+            AppLanguage.ARABIC -> "الهدف: $target"
+            AppLanguage.OROMIC -> "Galma: $target"
+            AppLanguage.ENGLISH -> "Range: $target"
+        }
+    }
+
+    fun tasbihTapHint(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ለመቁጠር ክበቡን ይጫኑ"
+        AppLanguage.ARABIC -> "اضغط على الدائرة للتسبيح"
+        AppLanguage.OROMIC -> "Lakkaa'uuf gooba tuqaa"
+        AppLanguage.ENGLISH -> "Tap anywhere inside the circle to count"
+    }
+
+    fun tasbihReset(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ዳግም ጀምር"
+        AppLanguage.ARABIC -> "إعادة"
+        AppLanguage.OROMIC -> "Haaromsuu"
+        AppLanguage.ENGLISH -> "Reset"
+    }
+
+    fun asmaulHusnaTitle(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "99 ስሞች"
+        AppLanguage.ARABIC -> "أسماء الله الحسنى"
+        AppLanguage.OROMIC -> "Maqaalee 99"
+        AppLanguage.ENGLISH -> "99 Names"
+    }
+
+    fun asmaulHusnaHeader(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "የአላህ 99 መልካም ስሞች"
+        AppLanguage.ARABIC -> "أسماء الله الحسنى (99)"
+        AppLanguage.OROMIC -> "Maqaalee Allaah 99"
+        AppLanguage.ENGLISH -> "99 Names of Allah"
+    }
+
+    fun asmaulHusnaSearch(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ስም ወይም ትርጉም ፈልግ..."
+        AppLanguage.ARABIC -> "ابحث عن اسم أو معنى..."
+        AppLanguage.OROMIC -> "Maqaa ykn hiika barbaadi..."
+        AppLanguage.ENGLISH -> "Search name or meaning..."
+    }
+
+    fun copiedToast(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ተቀድቷል"
+        AppLanguage.ARABIC -> "تم النسخ"
+        AppLanguage.OROMIC -> "Garagalchameera"
+        AppLanguage.ENGLISH -> "Copied"
+    }
+
+    fun prayerTimesTitle(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "የሶላት ሰዓቶች"
+        AppLanguage.ARABIC -> "أوقات الصلاة"
+        AppLanguage.OROMIC -> "Yeroo Salaataa"
+        AppLanguage.ENGLISH -> "Prayer Times"
+    }
+
+    fun prayerRemindersSubtitle(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ለእያንዳንዱ ሶላት ማስታወሻ ያብሩ ወይም ያጥፉ"
+        AppLanguage.ARABIC -> "فعّل أو أوقف التنبيه لكل صلاة"
+        AppLanguage.OROMIC -> "Yaadachiisa salaata hundaaf bani ykn cufi"
+        AppLanguage.ENGLISH -> "Toggle reminders for each prayer window"
+    }
+
+    fun prayerReminderOn(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ማስታወሻ በርቷል"
+        AppLanguage.ARABIC -> "التنبيه مفعل"
+        AppLanguage.OROMIC -> "Yaadachiisni banameera"
+        AppLanguage.ENGLISH -> "Reminder on"
+    }
+
+    fun prayerReminderOff(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ማስታወሻ ጠፍቷል"
+        AppLanguage.ARABIC -> "التنبيه متوقف"
+        AppLanguage.OROMIC -> "Yaadachiisni cufameera"
+        AppLanguage.ENGLISH -> "Muted"
+    }
+
+    fun countdownUntil(lang: AppLanguage, prayerName: String, delta: String): String = when (lang) {
+        AppLanguage.AMHARIC -> "$delta እስከ $prayerName ሶላት"
+        AppLanguage.ARABIC -> "$delta حتى صلاة $prayerName"
+        AppLanguage.OROMIC -> "$delta hanga salaata $prayerName"
+        AppLanguage.ENGLISH -> "$delta until $prayerName"
+    }
+
+    fun ramadanCountdownTitle(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "እስከ ረመዳን የቀረው ጊዜ"
+        AppLanguage.ARABIC -> "العد التنازلي لرمضان"
+        AppLanguage.OROMIC -> "Yeroo hanga Ramadaanaatti Hafe"
+        AppLanguage.ENGLISH -> "Time until Ramadan"
+    }
+
+    fun daysShort(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ቀን"
+        AppLanguage.ARABIC -> "يوم"
+        AppLanguage.OROMIC -> "Guyyaa"
+        AppLanguage.ENGLISH -> "Days"
+    }
+
+    fun hoursShort(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ሰዓት"
+        AppLanguage.ARABIC -> "ساعة"
+        AppLanguage.OROMIC -> "Sa'aatii"
+        AppLanguage.ENGLISH -> "Hours"
+    }
+
+    fun minutesShort(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ደቂቃ"
+        AppLanguage.ARABIC -> "دقيقة"
+        AppLanguage.OROMIC -> "Daqiiqaa"
+        AppLanguage.ENGLISH -> "Minutes"
+    }
+
+    fun secondsShort(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ሰከንድ"
+        AppLanguage.ARABIC -> "ثانية"
+        AppLanguage.OROMIC -> "Sekondii"
+        AppLanguage.ENGLISH -> "Seconds"
+    }
+
+    fun duaTabMain(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "ዋና"
+        AppLanguage.ARABIC -> "الرئيسية"
+        AppLanguage.OROMIC -> "Ijaa"
+        AppLanguage.ENGLISH -> "Main"
+    }
+
+    fun duaTabSaved(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "የተቀመጡ"
+        AppLanguage.ARABIC -> "المحفوظة"
+        AppLanguage.OROMIC -> "Kuufaman"
+        AppLanguage.ENGLISH -> "Saved"
+    }
+
+    fun duaNoSavedHint(lang: AppLanguage): String = when (lang) {
+        AppLanguage.AMHARIC -> "እዚህ ለማግኘት የሚፈልጉትን ዱዓ በልብ/ዕልባት ምልክት ያስቀምጡ።"
+        AppLanguage.ARABIC -> "احفظ الأدعية المفضلة لتظهر هنا بسرعة."
+        AppLanguage.OROMIC -> "Du'aa'iiwwan filattan asitti arguuf mallatteessaa."
+        AppLanguage.ENGLISH -> "Save your favorite duas to revisit them quickly here."
+    }
+
+    fun prayerWordLabel(lang: AppLanguage, key: String): String = when (key) {
+        "FAJR" -> when (lang) {
+            AppLanguage.AMHARIC -> "ፈጅር"
+            AppLanguage.ARABIC -> "الفجر"
+            AppLanguage.OROMIC -> "Fajrii"
+            AppLanguage.ENGLISH -> "Fajr"
+        }
+        "SUNRISE" -> when (lang) {
+            AppLanguage.AMHARIC -> "ፀሐይ መውጫ"
+            AppLanguage.ARABIC -> "الشروق"
+            AppLanguage.OROMIC -> "Baha Aduu"
+            AppLanguage.ENGLISH -> "Sunrise"
+        }
+        "DHUHR" -> when (lang) {
+            AppLanguage.AMHARIC -> "ዙህር"
+            AppLanguage.ARABIC -> "الظهر"
+            AppLanguage.OROMIC -> "Zuhrii"
+            AppLanguage.ENGLISH -> "Dhuhr"
+        }
+        "ASR" -> when (lang) {
+            AppLanguage.AMHARIC -> "ዓስር"
+            AppLanguage.ARABIC -> "العصر"
+            AppLanguage.OROMIC -> "Asrii"
+            AppLanguage.ENGLISH -> "Asr"
+        }
+        "MAGHRIB" -> when (lang) {
+            AppLanguage.AMHARIC -> "መግሪብ"
+            AppLanguage.ARABIC -> "المغرب"
+            AppLanguage.OROMIC -> "Magrib"
+            AppLanguage.ENGLISH -> "Maghrib"
+        }
+        else -> when (lang) {
+            AppLanguage.AMHARIC -> "ዒሻእ"
+            AppLanguage.ARABIC -> "العشاء"
+            AppLanguage.OROMIC -> "Ishaa'ii"
+            AppLanguage.ENGLISH -> "Isha"
+        }
+    }
 }

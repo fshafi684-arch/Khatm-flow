@@ -52,6 +52,13 @@ data class PersistedPlanState(
     val simulatedDayOffset: Int
 )
 
+data class TasbihSavedState(
+    val phraseIndex: Int = 0,
+    val count: Int = 0,
+    val targetCount: Int = 33,
+    val totalSets: Int = 0
+)
+
 class PlanPreferencesRepository(private val context: Context) {
 
     private object Keys {
@@ -112,6 +119,11 @@ class PlanPreferencesRepository(private val context: Context) {
         val READING_BOOKMARKS_JSON = stringPreferencesKey("reading_bookmarks_json")
         val RECENT_READS_JSON = stringPreferencesKey("recent_reads_json")
         val DUA_BOOKMARK_IDS = stringPreferencesKey("dua_bookmark_ids")
+        val TASBIH_PHRASE_INDEX = intPreferencesKey("tasbih_phrase_index")
+        val TASBIH_COUNT = intPreferencesKey("tasbih_count")
+        val TASBIH_TARGET_COUNT = intPreferencesKey("tasbih_target_count")
+        val TASBIH_TOTAL_SETS = intPreferencesKey("tasbih_total_sets")
+        val DISABLED_PRAYER_REMINDERS = stringPreferencesKey("disabled_prayer_reminders")
     }
 
     val persistedStateFlow: Flow<PersistedPlanState> = context.khatmFlowDataStore.data.map { prefs ->
@@ -311,6 +323,37 @@ class PlanPreferencesRepository(private val context: Context) {
     suspend fun saveDuaBookmarkIds(ids: Set<String>) {
         context.khatmFlowDataStore.edit { prefs ->
             prefs[Keys.DUA_BOOKMARK_IDS] = ids.sorted().joinToString(",")
+        }
+    }
+
+    val tasbihStateFlow: Flow<TasbihSavedState> = context.khatmFlowDataStore.data.map { prefs ->
+        TasbihSavedState(
+            phraseIndex = (prefs[Keys.TASBIH_PHRASE_INDEX] ?: 0).coerceAtLeast(0),
+            count = (prefs[Keys.TASBIH_COUNT] ?: 0).coerceAtLeast(0),
+            targetCount = (prefs[Keys.TASBIH_TARGET_COUNT] ?: 33).coerceAtLeast(0),
+            totalSets = (prefs[Keys.TASBIH_TOTAL_SETS] ?: 0).coerceAtLeast(0)
+        )
+    }
+
+    suspend fun saveTasbihState(state: TasbihSavedState) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.TASBIH_PHRASE_INDEX] = state.phraseIndex.coerceAtLeast(0)
+            prefs[Keys.TASBIH_COUNT] = state.count.coerceAtLeast(0)
+            prefs[Keys.TASBIH_TARGET_COUNT] = state.targetCount.coerceAtLeast(0)
+            prefs[Keys.TASBIH_TOTAL_SETS] = state.totalSets.coerceAtLeast(0)
+        }
+    }
+
+    val disabledPrayerRemindersFlow: Flow<Set<String>> = context.khatmFlowDataStore.data.map { prefs ->
+        (prefs[Keys.DISABLED_PRAYER_REMINDERS] ?: "")
+            .split(",")
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
+    suspend fun saveDisabledPrayerReminders(disabledKeys: Set<String>) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.DISABLED_PRAYER_REMINDERS] = disabledKeys.sorted().joinToString(",")
         }
     }
 

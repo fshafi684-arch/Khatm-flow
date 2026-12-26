@@ -1343,4 +1343,70 @@ class PacingCalculatorTest {
         val unwrappedForward = com.example.domain.QiblaCalculator.unwrapAngle(355f, 5f)
         assertTrue("Expected 365 deg, got $unwrappedForward", kotlin.math.abs(unwrappedForward - 365f) < 0.01f)
     }
+
+    @Test
+    fun prayerCountdownHelper_computesLiveDeltaWrapAndRamadanTimer() {
+        val timings = mapOf(
+            PrayerSlot.FAJR to "05:18",
+            PrayerSlot.DHUHR to "12:24",
+            PrayerSlot.ASR to "15:42",
+            PrayerSlot.MAGHRIB to "18:10",
+            PrayerSlot.ISHA to "19:22"
+        )
+        val midday = com.example.domain.PrayerCountdownHelper.computeLiveCountdown(
+            timings24h = timings,
+            hourOfDay = 10,
+            minute = 43,
+            second = 0
+        )
+        assertEquals("10:43", midday.clockHhMm)
+        assertEquals(PrayerSlot.FAJR, midday.currentPrayer)
+        assertEquals(PrayerSlot.DHUHR, midday.nextPrayer)
+        assertEquals(1, midday.hoursRemaining)
+        assertEquals(41, midday.minutesRemaining)
+        assertEquals("± 1h 41m", midday.formattedDelta())
+
+        val night = com.example.domain.PrayerCountdownHelper.computeLiveCountdown(
+            timings24h = timings,
+            hourOfDay = 23,
+            minute = 18,
+            second = 0
+        )
+        assertTrue(night.isNextDayFajr)
+        assertEquals(PrayerSlot.FAJR, night.nextPrayer)
+        assertEquals(6, night.hoursRemaining)
+        assertEquals(0, night.minutesRemaining)
+
+        val ramadan = com.example.domain.PrayerCountdownHelper.computeRamadanCountdown(
+            todayIso = "2027-02-01",
+            hourOfDay = 12,
+            minute = 0,
+            second = 0,
+            ramadanStartIso = "2027-02-08"
+        )
+        assertFalse(ramadan.isRamadanActive)
+        assertEquals(6, ramadan.days)
+        assertEquals(12, ramadan.hours)
+        assertEquals(0, ramadan.minutes)
+
+        val windows = com.example.domain.PrayerCountdownHelper.buildPrayerWindows(timings)
+        assertEquals(6, windows.size)
+        assertEquals("SUNRISE", windows[1].key)
+    }
+
+    @Test
+    fun asmaulHusnaCatalog_containsAll99NamesAndFiltersCorrectly() {
+        assertEquals(99, com.example.data.AsmaulHusnaCatalog.names.size)
+        assertEquals(1, com.example.data.AsmaulHusnaCatalog.names.first().number)
+        assertEquals(99, com.example.data.AsmaulHusnaCatalog.names.last().number)
+        assertTrue(com.example.data.AsmaulHusnaCatalog.names.all { it.arabic.isNotBlank() && it.meaningAm.isNotBlank() })
+
+        val mercHits = com.example.data.AsmaulHusnaCatalog.filter("Merciful")
+        assertTrue(mercHits.size >= 2)
+        assertEquals("Ar-Rahman", mercHits.first().transliteration)
+
+        val numHit = com.example.data.AsmaulHusnaCatalog.filter("93")
+        assertEquals(1, numHit.size)
+        assertEquals("An-Nur", numHit.first().transliteration)
+    }
 }

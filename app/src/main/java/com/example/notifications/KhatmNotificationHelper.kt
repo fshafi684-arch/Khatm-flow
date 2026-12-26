@@ -80,7 +80,8 @@ object KhatmNotificationHelper {
     fun scheduleDailyReminders(
         context: Context,
         settings: AppSettings,
-        prayerTimes: PrayerTimesCache? = null
+        prayerTimes: PrayerTimesCache? = null,
+        disabledPrayerNames: Set<String> = emptySet()
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
 
@@ -129,13 +130,17 @@ object KhatmNotificationHelper {
         if (settings.fiveDailyRemindersEnabled) {
             val timesMap = KhatmNotificationCatalog.buildFiveDailyReminderTimes(prayerTimes)
             prayerPis.forEach { (slot, pi) ->
-                val (hour, minute) = timesMap.getValue(slot)
-                alarmManager.setInexactRepeating(
-                    AlarmManager.RTC_WAKEUP,
-                    nextTriggerAtHour(hour = hour, minute = minute),
-                    AlarmManager.INTERVAL_DAY,
-                    pi
-                )
+                if (slot.name in disabledPrayerNames) {
+                    alarmManager.cancel(pi)
+                } else {
+                    val (hour, minute) = timesMap.getValue(slot)
+                    alarmManager.setInexactRepeating(
+                        AlarmManager.RTC_WAKEUP,
+                        nextTriggerAtHour(hour = hour, minute = minute),
+                        AlarmManager.INTERVAL_DAY,
+                        pi
+                    )
+                }
             }
         } else {
             prayerPis.forEach { (_, pi) -> alarmManager.cancel(pi) }

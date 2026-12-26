@@ -11,6 +11,7 @@ import com.example.data.MushafDownloadProgress
 import com.example.data.MushafPageRepository
 import com.example.data.PlanPreferencesRepository
 import com.example.data.QuranPageCacheStore
+import com.example.data.TasbihSavedState
 import com.example.data.TefsirRepository
 import com.example.data.TefsirStoreState
 import com.example.domain.BackupAndGroupHelper
@@ -186,6 +187,18 @@ class KhatmFlowViewModel(
             initialValue = emptyList()
         )
     val duaBookmarkIds: StateFlow<Set<String>> = repository.duaBookmarkIdsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptySet()
+        )
+    val tasbihState: StateFlow<TasbihSavedState> = repository.tasbihStateFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = TasbihSavedState()
+        )
+    val disabledPrayerReminders: StateFlow<Set<String>> = repository.disabledPrayerRemindersFlow
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
@@ -1179,6 +1192,27 @@ class KhatmFlowViewModel(
         val updated = if (duaId in current) current - duaId else current + duaId
         viewModelScope.launch {
             repository.saveDuaBookmarkIds(updated)
+        }
+    }
+
+    fun updateTasbihState(state: TasbihSavedState) {
+        viewModelScope.launch {
+            repository.saveTasbihState(state)
+        }
+    }
+
+    fun togglePrayerReminderEnabled(prayerKey: String, enabled: Boolean) {
+        val current = disabledPrayerReminders.value
+        val updated = if (enabled) current - prayerKey else current + prayerKey
+        viewModelScope.launch {
+            repository.saveDisabledPrayerReminders(updated)
+            if (enabled && !uiState.value.settings.fiveDailyRemindersEnabled && prayerKey != "SUNRISE") {
+                val updatedSettings = uiState.value.settings.copy(
+                    notificationsEnabled = true,
+                    fiveDailyRemindersEnabled = true
+                )
+                repository.saveSettings(updatedSettings)
+            }
         }
     }
 

@@ -175,6 +175,9 @@ fun DashboardScreen(
     onOpenDuaDhikr: () -> Unit = {},
     onOpenMuslimAi: () -> Unit = {},
     onOpenBookmarks: () -> Unit = {},
+    onOpenTasbih: () -> Unit = {},
+    onOpenAsmaulHusna: () -> Unit = {},
+    onOpenPrayerTimesSettings: () -> Unit = {},
     onResumeBookmark: (ReadingBookmark) -> Unit = {},
     onOpenLanguageSelector: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -211,167 +214,95 @@ fun DashboardScreen(
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header with protected horizontal KhatmFlow brand, Hijri date, and compact action icons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Curved Deep Teal-Emerald Hero with Live Clock, Dates & 5-Prayer Strip
+            DashboardCurvedPrayerHero(
+                appLanguage = appLanguage,
+                effectiveDateIso = effectiveDateIso,
+                hijriDateText = hijriDateText,
+                simulatedDayOffset = simulatedDayOffset,
+                prayerTimes = prayerTimes,
+                unreadNotificationsCount = unreadNotificationsCount,
+                onOpenNotifications = onOpenNotifications,
+                onOpenLanguageSelector = onOpenLanguageSelector,
+                onOpenSettings = onOpenSettings,
+                onRequestResetPlan = onRequestResetPlan,
+                onOpenPrayerTimesSettings = onOpenPrayerTimesSettings,
+                onSelectPrayerSlot = { slot ->
+                    val matching = summary.prayerAssignments.firstOrNull { it.slot == slot }
+                    if (!summary.isPaused && matching != null && matching.pageCount > 0) {
+                        onOpenQuranReader(slot, matching.startPage, matching.endPage)
+                    } else {
+                        onOpenPrayerTimesSettings()
+                    }
+                }
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Box(
-                            modifier = Modifier.size(38.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.MenuBook,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                    Column {
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text(
-                                text = "KhatmFlow",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Clip
-                            )
-                        }
-                        val targetSubtitle = if (simulatedDayOffset > 0) {
-                            "$hijriDateText • Sim +${simulatedDayOffset}d"
-                        } else {
-                            hijriDateText
-                        }
-                        Text(
-                            text = targetSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (simulatedDayOffset > 0) {
-                                if (isDark) NightAmberText else SoftAmberText
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                // Featured Gold-Tinted Tasbih Banner
+                TasbihFeatureBanner(
+                    language = appLanguage,
+                    onClick = onOpenTasbih
+                )
+
+                // Crisp 4×2 Pastel Islamic Tools Grid
+                EnhancedIslamicToolsGrid(
+                    language = appLanguage,
+                    bookmarkCount = readingBookmarks.size,
+                    onOpenQuranHub = onOpenQuranHub,
+                    onOpenMuslimAi = onOpenMuslimAi,
+                    onOpenQibla = onOpenQibla,
+                    onOpenDuaDhikr = onOpenDuaDhikr,
+                    onOpenTasbih = onOpenTasbih,
+                    onOpenAsmaulHusna = onOpenAsmaulHusna,
+                    onOpenBookmarks = onOpenBookmarks,
+                    onOpenNearbyMosques = onOpenNearbyMosques
+                )
+
+                // Ramadan DD / HH / MM / SS Countdown Card
+                RamadanCountdownTimerCard(
+                    language = appLanguage,
+                    effectiveDateIso = effectiveDateIso,
+                    onOpenPrayerTimesSettings = onOpenPrayerTimesSettings
+                )
+
+                // Personalized Coaching & Jumu'ah Surah Al-Kahf Advice Banner
+                CoachingAdviceCard(
+                    greeting = coachingBanner.greeting,
+                    message = coachingBanner.message,
+                    isFridayKahf = coachingBanner.isFridayKahf,
+                    isDark = isDark,
+                    openKahfLabel = strings.coachOpenSurahKahf,
+                    onOpenSurahAlKahf = onOpenSurahAlKahf
+                )
+
+                // Pause Schedule Toggle Row
+                PauseScheduleCard(
+                    isPaused = summary.isPaused,
+                    pausedDays = summary.pausedDays,
+                    isDark = isDark,
+                    onTogglePause = onTogglePauseSchedule
+                )
+
+                // Calm Reassuring Pause Banner when Paused
+                AnimatedVisibility(visible = summary.isPaused) {
+                    PausedReassuranceBanner(pausedDays = summary.pausedDays, isDark = isDark)
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onOpenNotifications,
-                        modifier = Modifier.testTag("dashboard_notifications_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Notifications,
-                                contentDescription = "Notifications",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            if (unreadNotificationsCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(9.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFD32F2F))
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onOpenLanguageSelector,
-                        modifier = Modifier.testTag("dashboard_language_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Translate,
-                            contentDescription = strings.cdLanguage,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = strings.cdSettings,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onRequestResetPlan,
-                        modifier = Modifier.testTag("reset_plan_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.RestartAlt,
-                            contentDescription = strings.actionResetPlan,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Personalized Coaching & Jumu'ah Surah Al-Kahf Advice Banner
-            CoachingAdviceCard(
-                greeting = coachingBanner.greeting,
-                message = coachingBanner.message,
-                isFridayKahf = coachingBanner.isFridayKahf,
-                isDark = isDark,
-                openKahfLabel = strings.coachOpenSurahKahf,
-                onOpenSurahAlKahf = onOpenSurahAlKahf
-            )
-
-            // Pause Schedule Toggle Row
-            PauseScheduleCard(
-                isPaused = summary.isPaused,
-                pausedDays = summary.pausedDays,
-                isDark = isDark,
-                onTogglePause = onTogglePauseSchedule
-            )
-
-            // Calm Reassuring Pause Banner when Paused
-            AnimatedVisibility(visible = summary.isPaused) {
-                PausedReassuranceBanner(pausedDays = summary.pausedDays, isDark = isDark)
-            }
-
-            // Top Summary Card with Pace Status Pill & Ramadan Countdown
-            SummaryProgressCard(
-                plan = plan,
-                summary = summary,
-                ramadanCountdownDays = ramadanCountdownDays,
-                isDark = isDark
-            )
-
-            // Islamic Tools Quick-Access Grid (Al-Quran Hub, Muslim AI, Qibla, Dua & Dhikr, Bookmarks, Nearby Mosques)
-            IslamicToolsQuickGridCard(
-                language = appLanguage,
-                bookmarkCount = readingBookmarks.size,
-                onOpenQuranHub = onOpenQuranHub,
-                onOpenMuslimAi = onOpenMuslimAi,
-                onOpenQibla = onOpenQibla,
-                onOpenDuaDhikr = onOpenDuaDhikr,
-                onOpenBookmarks = onOpenBookmarks,
-                onOpenNearbyMosques = onOpenNearbyMosques
-            )
+                // Khatm Progress Summary Card with Pace Status Pill
+                SummaryProgressCard(
+                    plan = plan,
+                    summary = summary,
+                    ramadanCountdownDays = ramadanCountdownDays,
+                    isDark = isDark
+                )
 
             // Non-Judgmental Recalibration Banner (hidden when Paused, shown when behind >= 1 day)
             AnimatedVisibility(visible = summary.showRecalibrationBanner && summary.recalibrationPreview != null) {
@@ -609,6 +540,7 @@ fun DashboardScreen(
             )
 
             Spacer(modifier = Modifier.height(8.dp))
+            } // end inner padded Column
         }
     }
 

@@ -129,6 +129,8 @@ class MainActivity : ComponentActivity() {
             val readingBookmarks by viewModel.readingBookmarks.collectAsStateWithLifecycle()
             val recentReads by viewModel.recentReads.collectAsStateWithLifecycle()
             val duaBookmarkIds by viewModel.duaBookmarkIds.collectAsStateWithLifecycle()
+            val tasbihState by viewModel.tasbihState.collectAsStateWithLifecycle()
+            val disabledPrayerReminders by viewModel.disabledPrayerReminders.collectAsStateWithLifecycle()
             val isRefreshingHijri by viewModel.isRefreshingHijri.collectAsStateWithLifecycle()
             val mosqueMapStyle by viewModel.mosqueMapStyle.collectAsStateWithLifecycle()
             val audioPlaybackState by audioViewModel.playbackState.collectAsStateWithLifecycle()
@@ -143,6 +145,9 @@ class MainActivity : ComponentActivity() {
             var showDuaDhikr by remember { mutableStateOf(false) }
             var showMuslimAi by remember { mutableStateOf(false) }
             var showBookmarks by remember { mutableStateOf(false) }
+            var showTasbih by remember { mutableStateOf(false) }
+            var showAsmaulHusna by remember { mutableStateOf(false) }
+            var showPrayerTimesSettings by remember { mutableStateOf(false) }
             var showAudioManagerSheet by remember { mutableStateOf(false) }
             var showSelectMushafFromSettings by remember { mutableStateOf(false) }
             val snackbarHostState = remember { SnackbarHostState() }
@@ -175,12 +180,14 @@ class MainActivity : ComponentActivity() {
                 uiState.settings.fiveDailyRemindersEnabled,
                 uiState.settings.jumuahKahfReminderEnabled,
                 uiState.settings.missedPrayerReminderEnabled,
+                disabledPrayerReminders,
                 currentPrayerTimes?.timings24h
             ) {
                 KhatmNotificationHelper.scheduleDailyReminders(
                     context = context,
                     settings = uiState.settings,
-                    prayerTimes = currentPrayerTimes
+                    prayerTimes = currentPrayerTimes,
+                    disabledPrayerNames = disabledPrayerReminders
                 )
             }
 
@@ -476,6 +483,9 @@ class MainActivity : ComponentActivity() {
                                                 onOpenDuaDhikr = { showDuaDhikr = true },
                                                 onOpenMuslimAi = { showMuslimAi = true },
                                                 onOpenBookmarks = { showBookmarks = true },
+                                                onOpenTasbih = { showTasbih = true },
+                                                onOpenAsmaulHusna = { showAsmaulHusna = true },
+                                                onOpenPrayerTimesSettings = { showPrayerTimesSettings = true },
                                                 onResumeBookmark = { bm -> viewModel.openQuranReaderFromBookmark(bm) },
                                                 onOpenLanguageSelector = { showLanguageDialog = true },
                                                 onOpenSettings = { showSettingsDialog = true },
@@ -902,6 +912,37 @@ class MainActivity : ComponentActivity() {
                             showMessage(com.example.ui.IslamicToolsStrings.bookmarkRemovedToast(activeLanguage))
                         },
                         onDismiss = { showBookmarks = false }
+                    )
+                }
+
+                if (showTasbih) {
+                    com.example.ui.TasbihCounterScreen(
+                        language = activeLanguage,
+                        savedState = tasbihState,
+                        onUpdateState = viewModel::updateTasbihState,
+                        onDismiss = { showTasbih = false }
+                    )
+                }
+
+                if (showAsmaulHusna) {
+                    com.example.ui.AsmaulHusnaScreen(
+                        language = activeLanguage,
+                        onShowMessage = showMessage,
+                        onDismiss = { showAsmaulHusna = false }
+                    )
+                }
+
+                if (showPrayerTimesSettings) {
+                    val effectiveIso = dashboardState?.effectiveDateIso ?: DateHelper.todayIso()
+                    val prayerTimesForScreen = dashboardState?.prayerTimes
+                        ?: PrayerTimesHelper.fallbackTimingsForPreset(uiState.settings.cityPreset, effectiveIso)
+                    com.example.ui.PrayerTimesSettingsScreen(
+                        language = activeLanguage,
+                        prayerTimes = prayerTimesForScreen,
+                        masterRemindersEnabled = uiState.settings.notificationsEnabled && uiState.settings.fiveDailyRemindersEnabled,
+                        disabledPrayerKeys = disabledPrayerReminders,
+                        onTogglePrayerReminder = viewModel::togglePrayerReminderEnabled,
+                        onDismiss = { showPrayerTimesSettings = false }
                     )
                 }
 
