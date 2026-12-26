@@ -1264,4 +1264,83 @@ class PacingCalculatorTest {
         assertEquals(1, decodedRecent.size)
         assertEquals("Al-Kahf", decodedRecent[0].surahEnglishName)
     }
+
+    @Test
+    fun overpassQuery_includesMultipleMosqueTagsAndNominatimFallbackParsesCleanly() {
+        val query = com.example.data.OverpassMosquesRepository.buildOverpassQuery(9.0192, 38.7525, 3000)
+        assertTrue(query.contains("\"religion\"=\"muslim\""))
+        assertTrue(query.contains("\"building\"=\"mosque\""))
+        assertTrue(query.contains("\"amenity\"=\"mosque\""))
+
+        val nominatimUrl = com.example.data.OverpassMosquesRepository.buildNominatimSearchUrl(9.0192, 38.7525, 3000, "mosque")
+        assertTrue(nominatimUrl.contains("nominatim.openstreetmap.org/search"))
+        assertTrue(nominatimUrl.contains("bounded=1"))
+
+        val sampleNominatim = """
+            [
+              {
+                "osm_type": "way",
+                "osm_id": 2002,
+                "lat": "9.0300",
+                "lon": "38.7600",
+                "name": "Bole Mosque",
+                "display_name": "Bole Mosque, Bole, Addis Ababa, Ethiopia",
+                "namedetails": {"name:ar": "مسجد بولي"},
+                "address": {"road": "Bole Road", "city": "Addis Ababa"},
+                "extratags": {"ablution": "yes", "wheelchair": "yes"}
+              },
+              {
+                "osm_type": "node",
+                "osm_id": 2001,
+                "lat": "9.0200",
+                "lon": "38.7530",
+                "name": "Anwar Mosque",
+                "display_name": "Anwar Mosque, Merkato, Addis Ababa, Ethiopia"
+              },
+              {
+                "osm_type": "node",
+                "osm_id": 2001,
+                "lat": "9.0200",
+                "lon": "38.7530",
+                "name": "Duplicate Anwar"
+              },
+              {
+                "osm_type": "node",
+                "osm_id": 9999,
+                "lat": "9.2500",
+                "lon": "38.9500",
+                "name": "Too Far Mosque"
+              }
+            ]
+        """.trimIndent()
+
+        val parsed = com.example.data.OverpassMosquesRepository.parseNominatimResponse(
+            rawJson = sampleNominatim,
+            originLat = 9.0192,
+            originLon = 38.7525,
+            maxDistanceMeters = 5000.0
+        )
+        assertEquals(2, parsed.size)
+        assertEquals("Anwar Mosque", parsed[0].name)
+        assertEquals("Bole Mosque", parsed[1].name)
+        assertEquals("مسجد بولي", parsed[1].arabicName)
+        assertTrue(parsed[1].hasWudu)
+        assertTrue(parsed[1].wheelchairAccessible)
+        assertTrue(parsed[0].distanceMeters < parsed[1].distanceMeters)
+    }
+
+    @Test
+    fun qiblaCalculator_shortestAngleDeltaAndUnwrapAvoidWrapAroundSpin() {
+        val cw = com.example.domain.QiblaCalculator.shortestAngleDelta(359f, 1f)
+        assertTrue("Expected +2 deg across North, got $cw", kotlin.math.abs(cw - 2f) < 0.01f)
+
+        val ccw = com.example.domain.QiblaCalculator.shortestAngleDelta(1f, 359f)
+        assertTrue("Expected -2 deg across North, got $ccw", kotlin.math.abs(ccw + 2f) < 0.01f)
+
+        val unwrappedFromNeg = com.example.domain.QiblaCalculator.unwrapAngle(-719f, -1f)
+        assertTrue("Expected -721 deg, got $unwrappedFromNeg", kotlin.math.abs(unwrappedFromNeg + 721f) < 0.01f)
+
+        val unwrappedForward = com.example.domain.QiblaCalculator.unwrapAngle(355f, 5f)
+        assertTrue("Expected 365 deg, got $unwrappedForward", kotlin.math.abs(unwrappedForward - 365f) < 0.01f)
+    }
 }

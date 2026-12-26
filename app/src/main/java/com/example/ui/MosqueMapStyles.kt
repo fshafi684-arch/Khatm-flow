@@ -20,13 +20,15 @@ object MosqueMapStyles {
 
     fun initializeOsmdroid(context: Context) {
         val config = Configuration.getInstance()
-        config.userAgentValue = "${context.packageName}/1.0 (KhatmFlow)"
+        config.userAgentValue = "${context.packageName}/1.0 (KhatmFlow; https://khatmflow.app)"
         val baseDir = File(context.cacheDir, "osmdroid")
         val tileDir = File(baseDir, "tiles")
         if (!baseDir.exists()) baseDir.mkdirs()
         if (!tileDir.exists()) tileDir.mkdirs()
         config.osmdroidBasePath = baseDir
         config.osmdroidTileCache = tileDir
+        config.tileFileSystemCacheMaxBytes = 100L * 1024L * 1024L
+        config.tileFileSystemCacheTrimBytes = 80L * 1024L * 1024L
     }
 
     fun tileSourceFor(style: MosqueMapStyle): ITileSource {

@@ -831,7 +831,8 @@ class MainActivity : ComponentActivity() {
                         onSelectMapStyle = viewModel::setMosqueMapStyle,
                         onLocationDetected = viewModel::updateLocationCoordinatesPrayerTimes,
                         onShowMessage = showMessage,
-                        onDismiss = { showNearbyMosques = false }
+                        onDismiss = { showNearbyMosques = false },
+                        language = activeLanguage
                     )
                 }
 

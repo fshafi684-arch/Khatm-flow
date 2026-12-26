@@ -95,10 +95,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.OverpassMosquesRepository
 import com.example.domain.LocationHelper
+import com.example.model.AppLanguage
 import com.example.model.CityPreset
 import com.example.model.MosqueMapStyle
 import com.example.model.MosqueSearchPresets
 import com.example.model.NearbyMosque
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
@@ -119,7 +121,8 @@ fun NearbyMosquesScreen(
     onSelectMapStyle: (MosqueMapStyle) -> Unit,
     onLocationDetected: (Double, Double) -> Unit,
     onShowMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    language: AppLanguage = AppLanguage.AMHARIC
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -156,11 +159,17 @@ fun NearbyMosquesScreen(
     var showStylePicker by remember { mutableStateOf(false) }
     var listExpanded by remember { mutableStateOf(false) }
     var isUsingFallbackArea by remember { mutableStateOf(savedLat == null || savedLon == null) }
+    var fetchJob by remember { mutableStateOf<Job?>(null) }
+    var hasCompletedInitialFetch by remember { mutableStateOf(false) }
+
+    val density = context.resources.displayMetrics.density
+    val isAmharic = language == AppLanguage.AMHARIC
 
     val mapView = remember(context) {
         MosqueMapStyles.initializeOsmdroid(context)
         MapView(context).apply {
             setMultiTouchControls(true)
+            isTilesScaledToDpi = true
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             minZoomLevel = 3.0
             maxZoomLevel = 19.0
@@ -221,7 +230,8 @@ fun NearbyMosquesScreen(
     }
 
     fun fetchMosquesAt(lat: Double, lon: Double, radius: Int, forceRefresh: Boolean = false) {
-        scope.launch {
+        fetchJob?.cancel()
+        fetchJob = scope.launch {
             isLoading = true
             errorMessage = null
             val result = repository.fetchNearbyMosques(
@@ -232,22 +242,34 @@ fun NearbyMosquesScreen(
             )
             result.onSuccess { list ->
                 mosques = list
+                hasCompletedInitialFetch = true
                 if (selectedMosque != null && list.none { it.id == selectedMosque?.id }) {
                     selectedMosque = null
                 }
             }.onFailure {
-                errorMessage = "Could not load nearby mosques. Check your connection and retry."
+                hasCompletedInitialFetch = true
+                errorMessage = if (isAmharic) {
+                    "በአቅራቢያ ያሉ መስጂዶችን ማምጣት አልተቻለም። ኢንተርኔትዎን አረጋግጠው እንደገና ይሞክሩ።"
+                } else {
+                    "Could not load nearby mosques. Check your connection and retry."
+                }
             }
             isLoading = false
         }
     }
 
-    fun locateAndCenter(fetchAfter: Boolean = true) {
+    fun locateAndCenter(fetchAfter: Boolean = true, forceFetchWhenMoved: Boolean = false) {
         scope.launch {
             isLocating = true
             val coords = LocationHelper.getCurrentCoordinates(context)
             isLocating = false
             if (coords != null) {
+                val movedMeters = OverpassMosquesRepository.computeDistanceMeters(
+                    searchCenter.first,
+                    searchCenter.second,
+                    coords.first,
+                    coords.second
+                )
                 isUsingFallbackArea = false
                 userLocation = coords
                 searchCenter = coords
@@ -258,12 +280,15 @@ fun NearbyMosquesScreen(
                     zoomForRadius(radiusMeters),
                     500L
                 )
-                if (fetchAfter) {
+                if (fetchAfter && (!forceFetchWhenMoved || movedMeters > 400.0 || mosques.isEmpty())) {
                     fetchMosquesAt(coords.first, coords.second, radiusMeters)
                 }
             } else {
-                onShowMessage("GPS unavailable — showing $locationLabel area")
-                if (fetchAfter && mosques.isEmpty()) {
+                onShowMessage(
+                    if (isAmharic) "ጂፒኤስ አልተገኘም — የ$locationLabel አካባቢ እየታየ ነው"
+                    else "GPS unavailable — showing $locationLabel area"
+                )
+                if (fetchAfter && mosques.isEmpty() && !isLoading) {
                     fetchMosquesAt(searchCenter.first, searchCenter.second, radiusMeters)
                 }
             }
@@ -279,15 +304,18 @@ fun NearbyMosquesScreen(
         if (granted) {
             locateAndCenter(fetchAfter = true)
         } else {
-            onShowMessage("Location denied — showing mosques near $locationLabel")
+            onShowMessage(
+                if (isAmharic) "የአካባቢ ፈቃድ አልተሰጠም — የ$locationLabel አካባቢ መስጂዶች እየታዩ ነው"
+                else "Location denied — showing mosques near $locationLabel"
+            )
         }
     }
 
+    // Fetch immediately so map pins appear without waiting for a slow GPS timeout
     LaunchedEffect(Unit) {
+        fetchMosquesAt(searchCenter.first, searchCenter.second, radiusMeters)
         if (hasLocationPermission) {
-            locateAndCenter(fetchAfter = true)
-        } else {
-            fetchMosquesAt(searchCenter.first, searchCenter.second, radiusMeters)
+            locateAndCenter(fetchAfter = true, forceFetchWhenMoved = true)
         }
     }
 
@@ -295,28 +323,30 @@ fun NearbyMosquesScreen(
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
 
-    val defaultMosqueDrawable = remember(context, primaryColor, onPrimaryColor) {
+    val defaultMosqueDrawable = remember(context, primaryColor, onPrimaryColor, density) {
         BitmapDrawable(
             context.resources,
             createMosqueMarkerBitmap(
                 fillColor = primaryColor.toArgb(),
-                strokeColor = onPrimaryColor.toArgb(),
-                isSelected = false
+                strokeColor = android.graphics.Color.WHITE,
+                isSelected = false,
+                density = density
             )
         )
     }
-    val selectedMosqueDrawable = remember(context, secondaryColor, onPrimaryColor) {
+    val selectedMosqueDrawable = remember(context, secondaryColor, onPrimaryColor, density) {
         BitmapDrawable(
             context.resources,
             createMosqueMarkerBitmap(
                 fillColor = secondaryColor.toArgb(),
-                strokeColor = onPrimaryColor.toArgb(),
-                isSelected = true
+                strokeColor = android.graphics.Color.WHITE,
+                isSelected = true,
+                density = density
             )
         )
     }
-    val userDotDrawable = remember(context) {
-        BitmapDrawable(context.resources, createUserDotBitmap())
+    val userDotDrawable = remember(context, density) {
+        BitmapDrawable(context.resources, createUserDotBitmap(density))
     }
 
     // Sync mosque markers and user location dot onto the osmdroid MapView
@@ -340,7 +370,7 @@ fun NearbyMosquesScreen(
             val marker = Marker(mapView).apply {
                 position = GeoPoint(mosque.latitude, mosque.longitude)
                 icon = if (isSelected) selectedMosqueDrawable else defaultMosqueDrawable
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 title = mosque.name
                 snippet = mosque.formattedDistance()
                 setInfoWindow(null)
@@ -353,7 +383,7 @@ fun NearbyMosquesScreen(
             }
             mapView.overlays.add(marker)
         }
-        mapView.invalidate()
+        mapView.postInvalidate()
     }
 
     Surface(
@@ -403,18 +433,22 @@ fun NearbyMosquesScreen(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Nearby Mosques",
+                                text = if (isAmharic) "መስጂዶች" else "Nearby Mosques",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             val subtitle = when {
-                                isLocating -> "Finding your location…"
-                                isLoading -> "Searching mosques…"
+                                isLocating && isLoading -> if (isAmharic) "ቦታ እና መስጂዶች በመፈለግ ላይ…" else "Finding location & mosques…"
+                                isLocating -> if (isAmharic) "አካባቢዎን በመፈለግ ላይ…" else "Finding your location…"
+                                isLoading -> if (isAmharic) "መስጂዶችን በመፈለግ ላይ…" else "Searching mosques…"
                                 else -> {
-                                    val areaText = if (isUsingFallbackArea) locationLabel else "Current area"
-                                    "${mosques.size} found · ${MosqueSearchPresets.formatRadiusLabel(radiusMeters)} · $areaText"
+                                    val areaText = if (isUsingFallbackArea) locationLabel else {
+                                        if (isAmharic) "አሁን ያለው አካባቢ" else "Current area"
+                                    }
+                                    val countText = if (isAmharic) "${mosques.size} ተገኝተዋል" else "${mosques.size} found"
+                                    "$countText · ${MosqueSearchPresets.formatRadiusLabel(radiusMeters)} · $areaText"
                                 }
                             }
                             Text(
@@ -570,7 +604,9 @@ fun NearbyMosquesScreen(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.testTag("mosques_refresh_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("mosques_refresh_button")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -584,7 +620,7 @@ fun NearbyMosquesScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Refresh",
+                                text = if (isAmharic) "አድስ" else "Refresh",
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
@@ -687,6 +723,62 @@ fun NearbyMosquesScreen(
                                     text = "Finding mosques nearby…",
                                     style = MaterialTheme.typography.labelMedium
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Helpful empty-state pill with quick radius expand
+                if (hasCompletedInitialFetch && mosques.isEmpty() && !isLoading && errorMessage == null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 3.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Mosque,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isAmharic) {
+                                    "በ${MosqueSearchPresets.formatRadiusLabel(radiusMeters)} ውስጥ መስጂድ አልተገኘም።"
+                                } else {
+                                    "No mosques found within ${MosqueSearchPresets.formatRadiusLabel(radiusMeters)}."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (radiusMeters < 10000) {
+                                Button(
+                                    onClick = {
+                                        val nextRadius = 10000
+                                        radiusMeters = nextRadius
+                                        mapView.controller.animateTo(
+                                            GeoPoint(searchCenter.first, searchCenter.second),
+                                            zoomForRadius(nextRadius),
+                                            450L
+                                        )
+                                        fetchMosquesAt(searchCenter.first, searchCenter.second, nextRadius, forceRefresh = true)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("mosques_expand_radius_button")
+                                ) {
+                                    Text(
+                                        text = if (isAmharic) "10 ኪ.ሜ" else "10 km",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
                             }
                         }
                     }
@@ -797,7 +889,11 @@ fun NearbyMosquesScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = if (mosques.isEmpty()) "Nearby Mosques" else "${mosques.size} Mosques Nearby",
+                                    text = if (mosques.isEmpty()) {
+                                        if (isAmharic) "መስጂዶች" else "Nearby Mosques"
+                                    } else {
+                                        if (isAmharic) "${mosques.size} መስጂዶች በአቅራቢያ" else "${mosques.size} Mosques Nearby"
+                                    },
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 )
                             }
@@ -1119,50 +1215,67 @@ private fun zoomForRadius(radiusMeters: Int): Double {
 private fun createMosqueMarkerBitmap(
     fillColor: Int,
     strokeColor: Int,
-    isSelected: Boolean
+    isSelected: Boolean,
+    density: Float
 ): Bitmap {
-    val sizePx = if (isSelected) 76 else 58
-    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val widthPx = ((if (isSelected) 42f else 34f) * density).toInt().coerceAtLeast(if (isSelected) 84 else 68)
+    val heightPx = (widthPx * 1.24f).toInt()
+    val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    val center = sizePx / 2f
-    val radius = sizePx / 2f - 6f
+    val cx = widthPx / 2f
+    val circleR = widthPx * 0.42f
+    val cy = circleR + widthPx * 0.06f
 
+    // Subtle ground shadow under pin tip
     val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.argb(65, 0, 0, 0)
     }
-    canvas.drawCircle(center, center + 3f, radius, shadowPaint)
+    canvas.drawOval(
+        cx - circleR * 0.55f,
+        heightPx - widthPx * 0.14f,
+        cx + circleR * 0.55f,
+        heightPx - widthPx * 0.02f,
+        shadowPaint
+    )
 
+    // Teardrop pin pointer tail
+    val pinPath = android.graphics.Path().apply {
+        moveTo(cx - circleR * 0.62f, cy + circleR * 0.55f)
+        lineTo(cx, heightPx - widthPx * 0.06f)
+        lineTo(cx + circleR * 0.62f, cy + circleR * 0.55f)
+        close()
+    }
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = fillColor
         style = Paint.Style.FILL
     }
-    canvas.drawCircle(center, center, radius, fillPaint)
-
     val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = strokeColor
         style = Paint.Style.STROKE
-        strokeWidth = if (isSelected) 6f else 4.5f
+        strokeWidth = (if (isSelected) 3.2f else 2.5f) * density.coerceAtLeast(1.5f)
     }
-    canvas.drawCircle(center, center, radius, strokePaint)
+    canvas.drawPath(pinPath, fillPaint)
+    canvas.drawCircle(cx, cy, circleR, fillPaint)
+    canvas.drawCircle(cx, cy, circleR, strokePaint)
 
-    // Minimalist crescent emblem inside marker
+    // Minimalist crescent emblem inside pin head
     val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = strokeColor
         style = Paint.Style.FILL
     }
-    val innerR = radius * 0.44f
-    canvas.drawCircle(center - innerR * 0.08f, center, innerR, glyphPaint)
+    val innerR = circleR * 0.48f
+    canvas.drawCircle(cx - innerR * 0.08f, cy, innerR, glyphPaint)
     val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = fillColor
         style = Paint.Style.FILL
     }
-    canvas.drawCircle(center + innerR * 0.28f, center - innerR * 0.14f, innerR * 0.80f, cutPaint)
+    canvas.drawCircle(cx + innerR * 0.30f, cy - innerR * 0.15f, innerR * 0.78f, cutPaint)
 
     return bitmap
 }
 
-private fun createUserDotBitmap(): Bitmap {
-    val sizePx = 44
+private fun createUserDotBitmap(density: Float): Bitmap {
+    val sizePx = (24f * density).toInt().coerceAtLeast(48)
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val center = sizePx / 2f
@@ -1170,17 +1283,17 @@ private fun createUserDotBitmap(): Bitmap {
     val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.argb(65, 25, 118, 210)
     }
-    canvas.drawCircle(center, center, 20f, haloPaint)
+    canvas.drawCircle(center, center, sizePx * 0.46f, haloPaint)
 
     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
     }
-    canvas.drawCircle(center, center, 12f, borderPaint)
+    canvas.drawCircle(center, center, sizePx * 0.28f, borderPaint)
 
     val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.rgb(25, 118, 210)
     }
-    canvas.drawCircle(center, center, 8.5f, dotPaint)
+    canvas.drawCircle(center, center, sizePx * 0.20f, dotPaint)
 
     return bitmap
 }

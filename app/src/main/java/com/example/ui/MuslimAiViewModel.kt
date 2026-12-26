@@ -60,7 +60,7 @@ data class MuslimAiUiState(
 
 class MuslimAiViewModel : ViewModel() {
 
-    private val sharedSystemInstruction: Content = content {
+    private val sharedSystemInstruction: Content = content("system") {
         text(
             "You are Muslim AI, a respectful, knowledgeable Islamic study companion inside KhatmFlow. " +
                 "Respond clearly, compassionately, and accurately based on mainstream Quran and authentic Sunnah. " +
@@ -115,6 +115,44 @@ class MuslimAiViewModel : ViewModel() {
         return false
     }
 
+    private fun formatAiError(e: Exception, preferredLanguage: AppLanguage): String {
+        val rawDetail = listOfNotNull(
+            e.localizedMessage?.takeIf { it.isNotBlank() },
+            e.message?.takeIf { it.isNotBlank() && it != e.localizedMessage },
+            e.cause?.message?.takeIf { it.isNotBlank() && it != e.message }
+        ).joinToString(" — ").ifBlank { e.javaClass.simpleName }
+        val lower = rawDetail.lowercase()
+        val isAmharic = preferredLanguage == AppLanguage.AMHARIC
+
+        return when {
+            "app check" in lower || "attestation" in lower || Regex("\\b403\\b").containsMatchIn(lower) || "permission_denied" in lower -> {
+                val prefix = if (isAmharic) {
+                    "የFirebase AI Logic / App Check ፈቃድ አልተረጋገጠም። እባክዎ የFirebase AI ማዋቀርን ያረጋግጡ።"
+                } else {
+                    "Firebase AI Logic / App Check attestation failed. Please verify Firebase AI setup."
+                }
+                "$prefix\n($rawDetail)"
+            }
+            "unable to resolve host" in lower || "failed to connect" in lower || "unknownhost" in lower || "network" in lower -> {
+                val prefix = if (isAmharic) {
+                    "የኢንተርኔት ግንኙነት የለም። እባክዎ ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።"
+                } else {
+                    "No internet connection. Please check your network and try again."
+                }
+                "$prefix\n($rawDetail)"
+            }
+            e is QuotaExceededException || Regex("\\b429\\b").containsMatchIn(lower) || "quota" in lower || "resource exhausted" in lower -> {
+                val prefix = if (isAmharic) {
+                    "አገልግሎቱ በአሁኑ ጊዜ በብዛት እየተጠቀመ ነው። እባክዎ ከጥቂት ጊዜ በኋላ እንደገና ይሞክሩ።"
+                } else {
+                    "Service quota or rate limit reached. Please try again shortly."
+                }
+                "$prefix\n($rawDetail)"
+            }
+            else -> rawDetail
+        }
+    }
+
     private suspend fun <T> runWithFallback(
         block: suspend (GenerativeModel) -> T
     ): T {
@@ -132,11 +170,14 @@ class MuslimAiViewModel : ViewModel() {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
-    fun sendMessage(rawText: String, preferredLanguage: AppLanguage) {
+    fun sendMessage(
+        rawText: String,
+        preferredLanguage: AppLanguage,
+        appendUserMessage: Boolean = true
+    ) {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty() || _uiState.value.isLoading) return
 
-        val userMsg = MuslimAiMessage(id = nextId(), isUser = true, text = trimmed)
         val assistantMsgId = nextId()
         val languageHint = when (preferredLanguage) {
             AppLanguage.AMHARIC -> " [Reply in Amharic unless the user writes in another language]"
@@ -151,8 +192,13 @@ class MuslimAiViewModel : ViewModel() {
         }
 
         _uiState.update { state ->
+            val updatedMessages = if (appendUserMessage) {
+                state.messages + MuslimAiMessage(id = nextId(), isUser = true, text = trimmed)
+            } else {
+                state.messages
+            }
             state.copy(
-                messages = state.messages + userMsg,
+                messages = updatedMessages,
                 isLoading = true,
                 errorMessage = null,
                 lastFailedPrompt = null
@@ -163,9 +209,14 @@ class MuslimAiViewModel : ViewModel() {
             var assistantAdded = false
             try {
                 val replyText = runWithFallback { model ->
-                    val chat = model.startChat(history = conversationHistory.toList())
+                    val streamFlow = if (conversationHistory.isEmpty()) {
+                        model.generateContentStream(promptForModel)
+                    } else {
+                        model.startChat(history = conversationHistory.toList())
+                            .sendMessageStream(promptForModel)
+                    }
                     val buffer = StringBuilder()
-                    chat.sendMessageStream(promptForModel).collect { chunk ->
+                    streamFlow.collect { chunk ->
                         val delta = chunk.text
                         if (!delta.isNullOrEmpty()) {
                             buffer.append(delta)
@@ -217,8 +268,13 @@ class MuslimAiViewModel : ViewModel() {
                 } else {
                     _uiState.update { s ->
                         s.copy(
+                            messages = s.messages.filterNot { it.id == assistantMsgId },
                             isLoading = false,
-                            errorMessage = "Empty response received. Please try again.",
+                            errorMessage = if (preferredLanguage == AppLanguage.AMHARIC) {
+                                "ባዶ መልስ ተመልሷል። እባክዎ እንደገና ይሞክሩ።"
+                            } else {
+                                "Empty response received. Please try again."
+                            },
                             lastFailedPrompt = trimmed
                         )
                     }
@@ -227,9 +283,13 @@ class MuslimAiViewModel : ViewModel() {
                 Log.e(TAG, "Muslim AI request timed out after fallback", e)
                 _uiState.update { s ->
                     s.copy(
-                        messages = s.messages.filterNot { it.id == assistantMsgId && it.text.isBlank() },
+                        messages = s.messages.filterNot { it.id == assistantMsgId },
                         isLoading = false,
-                        errorMessage = "Request timed out. Please check your connection and try again.",
+                        errorMessage = if (preferredLanguage == AppLanguage.AMHARIC) {
+                            "ጥያቄው ጊዜው አልፏል። እባክዎ ኢንተርኔትዎን ያረጋግጡና እንደገና ይሞክሩ።"
+                        } else {
+                            "Request timed out. Please check your connection and try again."
+                        },
                         lastFailedPrompt = trimmed
                     )
                 }
@@ -239,9 +299,9 @@ class MuslimAiViewModel : ViewModel() {
                 Log.e(TAG, "Muslim AI generation failed", e)
                 _uiState.update { s ->
                     s.copy(
-                        messages = s.messages.filterNot { it.id == assistantMsgId && it.text.isBlank() },
+                        messages = s.messages.filterNot { it.id == assistantMsgId },
                         isLoading = false,
-                        errorMessage = e.localizedMessage ?: "Unable to reach Muslim AI right now.",
+                        errorMessage = formatAiError(e, preferredLanguage),
                         lastFailedPrompt = trimmed
                     )
                 }
@@ -252,7 +312,7 @@ class MuslimAiViewModel : ViewModel() {
     fun retryLastFailed(preferredLanguage: AppLanguage) {
         val retryPrompt = _uiState.value.lastFailedPrompt ?: return
         _uiState.update { s -> s.copy(errorMessage = null, lastFailedPrompt = null) }
-        sendMessage(retryPrompt, preferredLanguage)
+        sendMessage(retryPrompt, preferredLanguage, appendUserMessage = false)
     }
 
     fun clearConversation() {

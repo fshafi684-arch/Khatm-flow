@@ -48,6 +48,22 @@ object QiblaCalculator {
         return delta
     }
 
+    /**
+     * Shortest signed angular delta in [-180, 180) from [fromDeg] to [toDeg],
+     * safely handling arbitrary wrapped or unwrapped input angles.
+     */
+    fun shortestAngleDelta(fromDeg: Float, toDeg: Float): Float {
+        return (((toDeg - fromDeg + 540f) % 360f) + 360f) % 360f - 180f
+    }
+
+    /**
+     * Advances a continuous (unwrapped) angle toward [targetWrappedDeg] along
+     * the shortest arc so crossing 359° <-> 0° never spins nearly a full circle.
+     */
+    fun unwrapAngle(currentContinuousDeg: Float, targetWrappedDeg: Float): Float {
+        return currentContinuousDeg + shortestAngleDelta(currentContinuousDeg, targetWrappedDeg)
+    }
+
     fun cardinalDirectionLabel(degrees: Double): String {
         val normalized = ((degrees % 360.0) + 360.0) % 360.0
         return when {

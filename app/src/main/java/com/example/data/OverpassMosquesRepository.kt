@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Log
 import com.example.model.CityPreset
 import com.example.model.NearbyMosque
 import kotlinx.coroutines.Dispatchers
@@ -7,7 +8,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.asin
@@ -19,18 +22,18 @@ import kotlin.math.sqrt
 
 /**
  * Fetches nearby mosques and musallas globally using the free OpenStreetMap Overpass API
- * with an automatic fallback mirror and short in-memory area cache.
+ * with multiple fallback mirrors, a free Nominatim search fallback, and an in-memory cache.
  */
 class OverpassMosquesRepository {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private val memoryCache = object : LinkedHashMap<String, List<NearbyMosque>>(12, 0.75f, true) {
+    private val memoryCache = object : LinkedHashMap<String, List<NearbyMosque>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<NearbyMosque>>?): Boolean {
-            return size > 12
+            return size > 16
         }
     }
 
@@ -44,7 +47,7 @@ class OverpassMosquesRepository {
         val cacheKey = buildCacheKey(latitude, longitude, safeRadius)
         if (!forceRefresh) {
             synchronized(memoryCache) {
-                memoryCache[cacheKey]?.let { cached ->
+                memoryCache[cacheKey]?.takeIf { it.isNotEmpty() }?.let { cached ->
                     return@withContext Result.success(cached)
                 }
             }
@@ -52,6 +55,7 @@ class OverpassMosquesRepository {
 
         val query = buildOverpassQuery(latitude, longitude, safeRadius)
         var lastError: Throwable? = null
+        var anyOverpassSucceeded = false
 
         for (endpoint in OVERPASS_ENDPOINTS) {
             val attempt = runCatching {
@@ -60,37 +64,104 @@ class OverpassMosquesRepository {
                     .build()
                 val request = Request.Builder()
                     .url(endpoint)
-                    .header("User-Agent", "KhatmFlow-Android/1.0")
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "application/json")
                     .post(formBody)
                     .build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        error("Overpass HTTP ${response.code}")
+                        error("Overpass HTTP ${response.code} from $endpoint")
                     }
                     val body = response.body?.string().orEmpty()
-                    if (body.isBlank()) error("Empty Overpass response")
+                    if (body.isBlank() || body.trimStart().startsWith("<")) {
+                        error("Invalid Overpass response from $endpoint")
+                    }
                     parseOverpassResponse(body, latitude, longitude)
                 }
             }
             if (attempt.isSuccess) {
+                anyOverpassSucceeded = true
                 val list = attempt.getOrThrow()
-                synchronized(memoryCache) {
-                    memoryCache[cacheKey] = list
+                if (list.isNotEmpty()) {
+                    synchronized(memoryCache) {
+                        memoryCache[cacheKey] = list
+                    }
+                    return@withContext Result.success(list)
                 }
-                return@withContext Result.success(list)
+                Log.w(TAG, "Overpass returned 0 mosques from $endpoint, trying fallback")
             } else {
                 lastError = attempt.exceptionOrNull()
+                Log.w(TAG, "Overpass failed ($endpoint): ${lastError?.message}")
             }
+        }
+
+        // Free OpenStreetMap Nominatim fallback when Overpass mirrors fail or return empty
+        val nominatimResults = mutableMapOf<String, NearbyMosque>()
+        var anyNominatimSucceeded = false
+        for (term in NOMINATIM_TERMS) {
+            val url = buildNominatimSearchUrl(latitude, longitude, safeRadius, term)
+            val attempt = runCatching {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        error("Nominatim HTTP ${response.code}")
+                    }
+                    val body = response.body?.string().orEmpty()
+                    if (body.isBlank() || body.trimStart().startsWith("<")) {
+                        error("Invalid Nominatim response")
+                    }
+                    parseNominatimResponse(
+                        rawJson = body,
+                        originLat = latitude,
+                        originLon = longitude,
+                        maxDistanceMeters = safeRadius * 1.25
+                    )
+                }
+            }
+            if (attempt.isSuccess) {
+                anyNominatimSucceeded = true
+                attempt.getOrThrow().forEach { mosque ->
+                    nominatimResults.putIfAbsent(mosque.id, mosque)
+                }
+                if (nominatimResults.size >= 8) break
+            } else {
+                lastError = attempt.exceptionOrNull()
+                Log.w(TAG, "Nominatim fallback failed ($term): ${lastError?.message}")
+            }
+        }
+
+        if (nominatimResults.isNotEmpty()) {
+            val sorted = nominatimResults.values.sortedBy { it.distanceMeters }
+            synchronized(memoryCache) {
+                memoryCache[cacheKey] = sorted
+            }
+            return@withContext Result.success(sorted)
+        }
+
+        if (anyOverpassSucceeded || anyNominatimSucceeded) {
+            return@withContext Result.success(emptyList())
         }
 
         Result.failure(lastError ?: IllegalStateException("Unable to load nearby mosques"))
     }
 
     companion object {
+        private const val TAG = "OverpassMosques"
+        private const val USER_AGENT = "KhatmFlow/1.0 (https://khatmflow.app; android)"
+
         private val OVERPASS_ENDPOINTS = listOf(
             "https://overpass-api.de/api/interpreter",
-            "https://overpass.kumi.systems/api/interpreter"
+            "https://overpass.openstreetmap.fr/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
         )
+
+        private val NOMINATIM_TERMS = listOf("mosque", "masjid")
 
         fun buildCacheKey(lat: Double, lon: Double, radiusMeters: Int): String {
             val rLat = (lat * 200.0).roundToInt() // ~550m bucket
@@ -102,8 +173,116 @@ class OverpassMosquesRepository {
             val latStr = String.format(Locale.US, "%.6f", latitude)
             val lonStr = String.format(Locale.US, "%.6f", longitude)
             return "[out:json][timeout:18];" +
-                "(nwr[\"amenity\"=\"place_of_worship\"][\"religion\"=\"muslim\"](around:$radiusMeters,$latStr,$lonStr););" +
-                "out center tags 100;"
+                "(" +
+                "nwr[\"amenity\"=\"place_of_worship\"][\"religion\"=\"muslim\"](around:$radiusMeters,$latStr,$lonStr);" +
+                "nwr[\"building\"=\"mosque\"](around:$radiusMeters,$latStr,$lonStr);" +
+                "nwr[\"amenity\"=\"mosque\"](around:$radiusMeters,$latStr,$lonStr);" +
+                ");" +
+                "out center tags 120;"
+        }
+
+        fun buildNominatimSearchUrl(
+            latitude: Double,
+            longitude: Double,
+            radiusMeters: Int,
+            query: String = "mosque"
+        ): String {
+            val dLat = (radiusMeters / 111_320.0).coerceIn(0.005, 0.3)
+            val cosLat = cos(Math.toRadians(latitude)).coerceAtLeast(0.15)
+            val dLon = (radiusMeters / (111_320.0 * cosLat)).coerceIn(0.005, 0.3)
+            val minLon = String.format(Locale.US, "%.6f", longitude - dLon)
+            val maxLon = String.format(Locale.US, "%.6f", longitude + dLon)
+            val minLat = String.format(Locale.US, "%.6f", latitude - dLat)
+            val maxLat = String.format(Locale.US, "%.6f", latitude + dLat)
+            val encodedQ = URLEncoder.encode(query, "UTF-8")
+            return "https://nominatim.openstreetmap.org/search" +
+                "?format=jsonv2&q=$encodedQ&bounded=1&limit=40" +
+                "&viewbox=$minLon,$maxLat,$maxLon,$minLat" +
+                "&addressdetails=1&namedetails=1&extratags=1"
+        }
+
+        fun parseNominatimResponse(
+            rawJson: String,
+            originLat: Double,
+            originLon: Double,
+            maxDistanceMeters: Double = Double.MAX_VALUE
+        ): List<NearbyMosque> {
+            val array = JSONArray(rawJson)
+            val results = mutableListOf<NearbyMosque>()
+            val seenIds = mutableSetOf<String>()
+
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val osmType = obj.optString("osm_type", "node")
+                val osmId = obj.optLong("osm_id", i.toLong())
+                val uniqueId = "$osmType/$osmId"
+                if (!seenIds.add(uniqueId)) continue
+
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                val distanceMeters = computeDistanceMeters(originLat, originLon, lat, lon)
+                if (distanceMeters > maxDistanceMeters) continue
+
+                val nameDetails = obj.optJSONObject("namedetails")
+                val extraTags = obj.optJSONObject("extratags")
+                val addressObj = obj.optJSONObject("address")
+
+                val displayName = listOfNotNull(
+                    obj.optString("name").takeIf { it.isNotBlank() },
+                    nameDetails?.optString("name")?.takeIf { it.isNotBlank() },
+                    nameDetails?.optString("name:am")?.takeIf { it.isNotBlank() },
+                    nameDetails?.optString("name:en")?.takeIf { it.isNotBlank() },
+                    obj.optString("display_name").substringBefore(",").trim().takeIf { it.isNotBlank() }
+                ).firstOrNull() ?: "Mosque / መስጂድ"
+
+                val arabicName = nameDetails?.optString("name:ar")
+                    ?.takeIf { it.isNotBlank() && it != displayName }
+
+                val address = listOfNotNull(
+                    addressObj?.optString("road")?.takeIf { it.isNotBlank() },
+                    addressObj?.optString("suburb")?.takeIf { it.isNotBlank() },
+                    addressObj?.optString("city")?.takeIf { it.isNotBlank() }
+                        ?: addressObj?.optString("town")?.takeIf { it.isNotBlank() }
+                ).joinToString(", ").ifBlank {
+                    obj.optString("display_name").substringAfter(",", "").trim().takeIf { it.isNotBlank() }
+                }
+
+                val hasWudu = extraTags?.let {
+                    it.optString("ablution").equals("yes", true) ||
+                        it.optString("wudu").equals("yes", true) ||
+                        it.optString("washing").equals("yes", true)
+                } ?: false
+
+                val hasWomenSection = extraTags?.let {
+                    it.optString("female").equals("yes", true) ||
+                        it.optString("women").equals("yes", true) ||
+                        it.optString("prayer_room:female").equals("yes", true)
+                } ?: false
+
+                val wheelchair = extraTags?.optString("wheelchair").equals("yes", true) ||
+                    extraTags?.optString("wheelchair").equals("limited", true)
+
+                results.add(
+                    NearbyMosque(
+                        id = uniqueId,
+                        name = displayName,
+                        arabicName = arabicName,
+                        latitude = lat,
+                        longitude = lon,
+                        distanceMeters = distanceMeters,
+                        address = address,
+                        openingHours = extraTags?.optString("opening_hours")?.takeIf { it.isNotBlank() },
+                        hasWudu = hasWudu,
+                        hasWomenSection = hasWomenSection,
+                        wheelchairAccessible = wheelchair,
+                        denomination = extraTags?.optString("denomination")?.takeIf { it.isNotBlank() },
+                        website = extraTags?.optString("website")?.takeIf { it.isNotBlank() },
+                        phone = extraTags?.optString("phone")?.takeIf { it.isNotBlank() }
+                    )
+                )
+            }
+
+            return results.sortedBy { it.distanceMeters }
         }
 
         fun parseOverpassResponse(
@@ -138,10 +317,11 @@ class OverpassMosquesRepository {
                 val tags = el.optJSONObject("tags")
                 val displayName = listOfNotNull(
                     tags?.optString("name")?.takeIf { it.isNotBlank() },
+                    tags?.optString("name:am")?.takeIf { it.isNotBlank() },
                     tags?.optString("name:en")?.takeIf { it.isNotBlank() },
                     tags?.optString("official_name")?.takeIf { it.isNotBlank() },
                     tags?.optString("alt_name")?.takeIf { it.isNotBlank() }
-                ).firstOrNull() ?: "Mosque / Musalla"
+                ).firstOrNull() ?: "Mosque / መስጂድ"
 
                 val arabicName = tags?.optString("name:ar")
                     ?.takeIf { it.isNotBlank() && it != displayName }

@@ -9,6 +9,8 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
 import android.view.Display
 import android.view.Surface
 import androidx.activity.compose.BackHandler
@@ -49,11 +51,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,134 +128,273 @@ fun QiblaCompassScreen(
         QiblaCalculator.distanceToKaabaKm(activeLat, activeLon).roundToInt()
     }
     val declinationDeg = remember(activeLat, activeLon) {
-        GeomagneticField(
-            activeLat.toFloat(),
-            activeLon.toFloat(),
-            0f,
-            System.currentTimeMillis()
-        ).declination
+        runCatching {
+            GeomagneticField(
+                activeLat.toFloat(),
+                activeLon.toFloat(),
+                0f,
+                System.currentTimeMillis()
+            ).declination
+        }.getOrDefault(0f)
     }
+    val currentDeclination by rememberUpdatedState(declinationDeg)
+    val isAmharic = language == AppLanguage.AMHARIC
 
     var deviceAzimuthDeg by remember { mutableFloatStateOf(0f) }
+    var hasSensorReading by remember { mutableStateOf(false) }
     var sensorAvailable by remember { mutableStateOf(true) }
+    var sensorTimedOut by remember { mutableStateOf(false) }
     var lowAccuracyWarning by remember { mutableStateOf(false) }
+    var isPhoneTilted by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
+
+    fun fetchGpsLocation(showUnavailableToast: Boolean) {
+        coroutineScope.launch {
+            val coords = LocationHelper.getCurrentCoordinates(context)
+            if (coords != null) {
+                activeLat = coords.first
+                activeLon = coords.second
+                activeLabel = if (isAmharic) "የጂፒኤስ አካባቢ" else "GPS Location"
+                onLocationDetected(coords.first, coords.second)
+                onShowMessage(
+                    if (isAmharic) "የጂፒኤስ አካባቢ ተዘምኗል" else "GPS location updated"
+                )
+            } else if (showUnavailableToast) {
+                onShowMessage(
+                    if (isAmharic) "ጂፒኤስ አልተገኘም — የ$activeLabel አካባቢ ጥቅም ላይ ውሏል"
+                    else "GPS unavailable — using $activeLabel"
+                )
+            }
+        }
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
         val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            coroutineScope.launch {
-                LocationHelper.getCurrentCoordinates(context)?.let { (lat, lon) ->
-                    activeLat = lat
-                    activeLon = lon
-                    activeLabel = "GPS Location"
-                    onLocationDetected(lat, lon)
-                    onShowMessage(
-                        if (language == AppLanguage.AMHARIC) "የጂፒኤስ አካባቢ ተዘምኗል" else "GPS location updated"
-                    )
-                }
-            }
+            fetchGpsLocation(showUnavailableToast = true)
+        } else {
+            onShowMessage(
+                if (isAmharic) "የአካባቢ ፈቃድ አልተሰጠም" else "Location permission denied"
+            )
         }
     }
 
-    // Live hardware compass sensor listener with proper DisplayManager rotation remapping
+    // Automatically refine coordinates when location permission is already granted
+    LaunchedEffect(Unit) {
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            fetchGpsLocation(showUnavailableToast = false)
+        }
+    }
+
+    // Live hardware compass sensor listener with automatic runtime fallback and DisplayManager rotation remapping
     DisposableEffect(context) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val rotationVector = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        val geoRotationVector = sensorManager.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
         val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val magnet = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
 
-        if (rotationVector == null && (accel == null || magnet == null)) {
+        if (rotationVector == null && geoRotationVector == null && (accel == null || magnet == null)) {
             sensorAvailable = false
             return@DisposableEffect onDispose {}
         }
 
+        val handler = Handler(Looper.getMainLooper())
         val gravity = FloatArray(3)
         val geomagnetic = FloatArray(3)
         var hasGravity = false
         var hasGeomagnetic = false
+        var smoothedAzimuth = Float.NaN
+        var receivedHeadingEvent = false
+        var fallbackRegistered = false
+        var uprightMode = false
         val rotationMatrix = FloatArray(9)
         val remappedMatrix = FloatArray(9)
         val orientationAngles = FloatArray(3)
 
         fun updateHeadingFromRotationMatrix() {
+            // Check tilt angle relative to world vertical (rotationMatrix[8] == cos(tilt))
+            val zComponent = abs(rotationMatrix[8])
+            if (zComponent < 0.30f) {
+                uprightMode = true
+            } else if (zComponent > 0.50f) {
+                uprightMode = false
+            }
+            isPhoneTilted = zComponent < 0.50f
+
             val rotation = view.display?.rotation
                 ?: context.getSystemService(DisplayManager::class.java)
                     ?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation
                 ?: Surface.ROTATION_0
-            val (axisX, axisY) = when (rotation) {
-                Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
-                Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
-                Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
-                else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+
+            val (axisX, axisY) = if (uprightMode) {
+                when (rotation) {
+                    Surface.ROTATION_90 -> SensorManager.AXIS_Z to SensorManager.AXIS_MINUS_X
+                    Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Z
+                    Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Z to SensorManager.AXIS_X
+                    else -> SensorManager.AXIS_X to SensorManager.AXIS_Z
+                }
+            } else {
+                when (rotation) {
+                    Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                    Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                    Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                    else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+                }
             }
-            SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
+
+            if (!SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)) {
+                return
+            }
             SensorManager.getOrientation(remappedMatrix, orientationAngles)
-            val magneticAzimuth = Math.toDegrees(orientationAngles[0].toDouble()).toFloat()
-            val trueAzimuth = (magneticAzimuth + declinationDeg + 360f) % 360f
-            // Low-pass smoothing across the 0/360 seam
-            var diff = trueAzimuth - deviceAzimuthDeg
-            if (diff > 180f) diff -= 360f
-            if (diff < -180f) diff += 360f
-            deviceAzimuthDeg = (deviceAzimuthDeg + diff * 0.2f + 360f) % 360f
+            val rawAzimuthRad = orientationAngles[0]
+            if (rawAzimuthRad.isNaN() || rawAzimuthRad.isInfinite()) return
+
+            val magneticAzimuth = Math.toDegrees(rawAzimuthRad.toDouble()).toFloat()
+            val trueAzimuth = (magneticAzimuth + currentDeclination + 360f) % 360f
+
+            smoothedAzimuth = if (smoothedAzimuth.isNaN()) {
+                trueAzimuth
+            } else {
+                val delta = QiblaCalculator.shortestAngleDelta(smoothedAzimuth, trueAzimuth)
+                (smoothedAzimuth + delta * 0.22f + 360f) % 360f
+            }
+
+            receivedHeadingEvent = true
+            sensorTimedOut = false
+            hasSensorReading = true
+            deviceAzimuthDeg = smoothedAzimuth
         }
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 when (event.sensor.type) {
-                    Sensor.TYPE_ROTATION_VECTOR -> {
-                        SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                        updateHeadingFromRotationMatrix()
-                    }
-                    Sensor.TYPE_ACCELEROMETER -> {
-                        System.arraycopy(event.values, 0, gravity, 0, 3)
-                        hasGravity = true
-                        if (hasGeomagnetic && SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)) {
+                    Sensor.TYPE_ROTATION_VECTOR,
+                    Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR -> {
+                        val values = if (event.values.size > 4) {
+                            event.values.copyOfRange(0, 4)
+                        } else {
+                            event.values
+                        }
+                        runCatching {
+                            SensorManager.getRotationMatrixFromVector(rotationMatrix, values)
+                        }.onSuccess {
                             updateHeadingFromRotationMatrix()
                         }
                     }
+                    Sensor.TYPE_ACCELEROMETER -> {
+                        if (event.values.size >= 3) {
+                            System.arraycopy(event.values, 0, gravity, 0, 3)
+                            hasGravity = true
+                            if (hasGeomagnetic && SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)) {
+                                updateHeadingFromRotationMatrix()
+                            }
+                        }
+                    }
                     Sensor.TYPE_MAGNETIC_FIELD -> {
-                        System.arraycopy(event.values, 0, geomagnetic, 0, 3)
-                        hasGeomagnetic = true
-                        if (hasGravity && SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)) {
-                            updateHeadingFromRotationMatrix()
+                        if (event.values.size >= 3) {
+                            System.arraycopy(event.values, 0, geomagnetic, 0, 3)
+                            hasGeomagnetic = true
+                            if (hasGravity && SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)) {
+                                updateHeadingFromRotationMatrix()
+                            }
                         }
                     }
                 }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-                if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD || sensor?.type == Sensor.TYPE_ROTATION_VECTOR) {
+                if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD ||
+                    sensor?.type == Sensor.TYPE_ROTATION_VECTOR ||
+                    sensor?.type == Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR
+                ) {
                     lowAccuracyWarning = accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW
                 }
             }
         }
 
-        if (rotationVector != null) {
-            sensorManager.registerListener(listener, rotationVector, SensorManager.SENSOR_DELAY_UI)
-        } else {
-            accel?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
-            magnet?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
+        val fallbackRunnable = Runnable {
+            if (!receivedHeadingEvent && !fallbackRegistered) {
+                fallbackRegistered = true
+                geoRotationVector?.let {
+                    sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI)
+                }
+                if (accel != null && magnet != null) {
+                    sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+                    sensorManager.registerListener(listener, magnet, SensorManager.SENSOR_DELAY_UI)
+                }
+            }
         }
 
+        val timeoutRunnable = Runnable {
+            if (!receivedHeadingEvent) {
+                sensorTimedOut = true
+            }
+        }
+
+        if (rotationVector != null) {
+            sensorManager.registerListener(listener, rotationVector, SensorManager.SENSOR_DELAY_UI)
+            handler.postDelayed(fallbackRunnable, 1200L)
+        } else {
+            fallbackRegistered = true
+            geoRotationVector?.let {
+                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI)
+            }
+            if (accel != null && magnet != null) {
+                sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+                sensorManager.registerListener(listener, magnet, SensorManager.SENSOR_DELAY_UI)
+            }
+        }
+        handler.postDelayed(timeoutRunnable, 3000L)
+
         onDispose {
+            handler.removeCallbacks(fallbackRunnable)
+            handler.removeCallbacks(timeoutRunnable)
             sensorManager.unregisterListener(listener)
         }
     }
 
     val relativeAngle = QiblaCalculator.relativeQiblaAngle(deviceAzimuthDeg, qiblaBearing)
-    val isAligned = abs(relativeAngle) <= 6f
+    val isAligned = hasSensorReading && abs(relativeAngle) <= 6f
+    val cardinal = QiblaCalculator.cardinalDirectionLabel(qiblaBearing)
+
+    // Unwrap targets so crossing 359° <-> 0° never spins backward almost a full circle
+    var continuousDialTarget by remember { mutableFloatStateOf(0f) }
+    var continuousNeedleTarget by remember { mutableFloatStateOf(qiblaBearing.toFloat()) }
+
+    LaunchedEffect(deviceAzimuthDeg, qiblaBearing, hasSensorReading) {
+        if (hasSensorReading) {
+            continuousDialTarget = QiblaCalculator.unwrapAngle(continuousDialTarget, -deviceAzimuthDeg)
+            continuousNeedleTarget = QiblaCalculator.unwrapAngle(
+                continuousNeedleTarget,
+                qiblaBearing.toFloat() - deviceAzimuthDeg
+            )
+        } else {
+            continuousDialTarget = QiblaCalculator.unwrapAngle(continuousDialTarget, 0f)
+            continuousNeedleTarget = QiblaCalculator.unwrapAngle(continuousNeedleTarget, qiblaBearing.toFloat())
+        }
+    }
+
     val animatedDialRotation by animateFloatAsState(
-        targetValue = -deviceAzimuthDeg,
-        animationSpec = spring(stiffness = 260f, dampingRatio = 0.85f),
+        targetValue = continuousDialTarget,
+        animationSpec = spring(stiffness = 220f, dampingRatio = 0.88f),
         label = "qibla_dial_rot"
     )
     val animatedNeedleRotation by animateFloatAsState(
-        targetValue = qiblaBearing.toFloat() - deviceAzimuthDeg,
-        animationSpec = spring(stiffness = 260f, dampingRatio = 0.85f),
+        targetValue = continuousNeedleTarget,
+        animationSpec = spring(stiffness = 220f, dampingRatio = 0.88f),
         label = "qibla_needle_rot"
     )
 
@@ -302,17 +445,7 @@ fun QiblaCompassScreen(
                             Manifest.permission.ACCESS_COARSE_LOCATION
                         ) == PackageManager.PERMISSION_GRANTED
                         if (hasFine || hasCoarse) {
-                            coroutineScope.launch {
-                                LocationHelper.getCurrentCoordinates(context)?.let { (lat, lon) ->
-                                    activeLat = lat
-                                    activeLon = lon
-                                    activeLabel = "GPS Location"
-                                    onLocationDetected(lat, lon)
-                                    onShowMessage(
-                                        if (language == AppLanguage.AMHARIC) "የጂፒኤስ አካባቢ ተዘምኗል" else "GPS location updated"
-                                    )
-                                }
-                            }
+                            fetchGpsLocation(showUnavailableToast = true)
                         } else {
                             locationPermissionLauncher.launch(
                                 arrayOf(
@@ -341,20 +474,40 @@ fun QiblaCompassScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Alignment Status Pill
+            // Alignment Status Pill (never falsely reports aligned before real sensor events arrive)
+            val statusText = when {
+                !sensorAvailable || sensorTimedOut -> {
+                    if (isAmharic) "ቂብላ ከሰሜን ${qiblaBearing.roundToInt()}° ($cardinal)"
+                    else "Face ${qiblaBearing.roundToInt()}° $cardinal from North"
+                }
+                !hasSensorReading -> {
+                    if (isAmharic) "ኮምፓስ እየተስተካከለ ነው…" else "Waiting for compass…"
+                }
+                isAligned -> IslamicToolsStrings.qiblaAligned(language)
+                else -> IslamicToolsStrings.qiblaTurnHint(language, relativeAngle.roundToInt())
+            }
+            val statusBg = when {
+                isAligned -> DeepEmerald
+                !sensorAvailable || sensorTimedOut -> MaterialTheme.colorScheme.secondaryContainer
+                else -> MaterialTheme.colorScheme.primaryContainer
+            }
+            val statusFg = when {
+                isAligned -> Color.White
+                !sensorAvailable || sensorTimedOut -> MaterialTheme.colorScheme.onSecondaryContainer
+                else -> MaterialTheme.colorScheme.onPrimaryContainer
+            }
             Surface(
                 shape = CircleShape,
-                color = if (isAligned) DeepEmerald else MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.padding(top = 6.dp)
+                color = statusBg,
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .testTag("qibla_status_pill")
             ) {
                 Text(
-                    text = if (isAligned) {
-                        IslamicToolsStrings.qiblaAligned(language)
-                    } else {
-                        IslamicToolsStrings.qiblaTurnHint(language, relativeAngle.roundToInt())
-                    },
+                    text = statusText,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = if (isAligned) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = statusFg,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                 )
             }
@@ -569,16 +722,23 @@ fun QiblaCompassScreen(
                     }
 
                     Text(
-                        text = if (!sensorAvailable) {
-                            if (language == AppLanguage.AMHARIC) {
-                                "የኮምፓስ ሴንሰር አልተገኘም። ቂብላው ከሰሜን ${qiblaBearing.roundToInt()}° ነው።"
-                            } else {
-                                "Compass sensor unavailable on this device. Qibla bearing is ${qiblaBearing.roundToInt()}° from North."
+                        text = when {
+                            !sensorAvailable || sensorTimedOut -> {
+                                if (isAmharic) {
+                                    "የቀጥታ ኮምፓስ ሴንሰር ምላሽ አልሰጠም። እውነተኛ ሰሜንን በመጠቀም ቂብላው ${qiblaBearing.roundToInt()}° ($cardinal) ላይ ነው።"
+                                } else {
+                                    "Live compass sensor unavailable on this device. Align with True North — Qibla is ${qiblaBearing.roundToInt()}° ($cardinal)."
+                                }
                             }
-                        } else if (lowAccuracyWarning) {
-                            IslamicToolsStrings.qiblaCalibrationTip(language)
-                        } else {
-                            IslamicToolsStrings.qiblaDistanceLabel(language, distanceKm)
+                            isPhoneTilted && hasSensorReading -> {
+                                if (isAmharic) {
+                                    "ለተሻለ ትክክለኛነት ስልክዎን ጠፍጣፋ አድርገው ይያዙ።"
+                                } else {
+                                    "Hold your phone flat for best compass accuracy."
+                                }
+                            }
+                            lowAccuracyWarning -> IslamicToolsStrings.qiblaCalibrationTip(language)
+                            else -> IslamicToolsStrings.qiblaDistanceLabel(language, distanceKm)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
