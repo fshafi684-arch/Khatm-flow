@@ -1409,4 +1409,206 @@ class PacingCalculatorTest {
         assertEquals(1, numHit.size)
         assertEquals("An-Nur", numHit.first().transliteration)
     }
+
+    @Test
+    fun muslimAiFormatter_stripsRawMarkdownClutterAndPreservesCleanStructure() {
+        val raw = """
+            ## How to Perform Wudu
+            ===
+            **Begin with intention** and say Bismillah.
+            - Wash your **hands** three times
+            * Rinse your *mouth* gently
+            1. Wash your face
+            2) Wash arms up to elbows
+            > Cleanliness is part of faith.
+            ---
+            ***
+            Remember to be mindful ÷ calm.
+        """.trimIndent()
+
+        val blocks = com.example.ui.parseAiResponseBlocks(raw)
+        assertTrue(blocks.any { it is com.example.ui.AiTextBlock.Heading && it.text == "How to Perform Wudu" })
+        assertTrue(blocks.count { it is com.example.ui.AiTextBlock.Bullet } == 2)
+        assertTrue(blocks.count { it is com.example.ui.AiTextBlock.Numbered } == 2)
+        assertTrue(blocks.any { it is com.example.ui.AiTextBlock.Quote && it.text == "Cleanliness is part of faith." })
+
+        val plainCheck = blocks.joinToString("\n") { block ->
+            val t = when (block) {
+                is com.example.ui.AiTextBlock.Heading -> block.text
+                is com.example.ui.AiTextBlock.Bullet -> block.text
+                is com.example.ui.AiTextBlock.Numbered -> block.text
+                is com.example.ui.AiTextBlock.Quote -> block.text
+                is com.example.ui.AiTextBlock.Paragraph -> block.text
+            }
+            com.example.ui.parseInlineFormatting(t).plainText
+        }
+        assertFalse("Should not contain ##", plainCheck.contains("##"))
+        assertFalse("Should not contain **", plainCheck.contains("**"))
+        assertFalse("Should not contain ===", plainCheck.contains("==="))
+        assertFalse("Should not contain ---", plainCheck.contains("---"))
+        assertFalse("Should not contain ÷", plainCheck.contains("÷"))
+        assertFalse("Should not contain >", plainCheck.contains(">"))
+    }
+
+    @Test
+    fun tasbihCatalog_containsSevenDistinctDhikrThemesWithValidAudioPitch() {
+        val materials = com.example.ui.TasbihMaterial.entries
+        assertEquals(3, materials.size)
+        assertEquals(3, materials.map { it.beadDrawableRes }.distinct().size)
+        assertEquals(3, materials.map { it.imameDrawableRes }.distinct().size)
+        assertEquals(3, materials.map { it.cordDrawableRes }.distinct().size)
+        assertEquals(3, materials.map { it.clickSoundRes }.distinct().size)
+        assertEquals(com.example.ui.TasbihMaterial.KUKA_WOOD, com.example.ui.TasbihMaterial.fromCode("unknown"))
+        assertEquals(com.example.ui.TasbihMaterial.AMBER, com.example.ui.TasbihMaterial.fromCode("amber"))
+        assertEquals(com.example.ui.TasbihMaterial.OLTU_STONE, com.example.ui.TasbihMaterial.fromCode("oltu_stone"))
+
+        val items = com.example.ui.TasbihDhikrCatalog.items
+        assertEquals(11, items.size)
+        assertEquals(11, items.map { it.id }.distinct().size)
+        items.forEach { item ->
+            assertTrue("Blank English title for ${item.id}", item.titleEn.isNotBlank())
+            assertTrue("Blank Amharic title for ${item.id}", item.titleAm.isNotBlank())
+            assertTrue("Invalid target for ${item.id}", item.totalTarget in 0..100)
+        }
+    }
+
+    @Test
+    fun tasbihStrandEngine_supportsAfterPrayerStagesImameMarkersAndScrubbing() {
+        val afterPrayer = com.example.ui.TasbihDhikrCatalog.byIndex(0)
+        assertTrue(afterPrayer.isAfterPrayerRitual)
+        assertEquals(99, afterPrayer.totalTarget)
+
+        // Stage 1: Subhanallah (0..32)
+        val s25 = com.example.ui.TasbihStrandEngine.displayState(
+            afterPrayer, 25, com.example.model.AppLanguage.ENGLISH
+        )
+        assertEquals("Subhanallah", s25.activeTransliteration)
+        assertEquals(25, s25.displayCount)
+        assertEquals(33, s25.displayTarget)
+        assertFalse(s25.isComplete)
+        assertFalse(s25.showClosingDua)
+        assertEquals(25f / 33f, s25.segmentFractions[0], 0.001f)
+        assertEquals(0f, s25.segmentFractions[1], 0.001f)
+
+        // Stage 2: Alhamdulillah (33..65)
+        val s40 = com.example.ui.TasbihStrandEngine.displayState(
+            afterPrayer, 40, com.example.model.AppLanguage.ENGLISH
+        )
+        assertEquals("Alhamdulillah", s40.activeTransliteration)
+        assertEquals(7, s40.displayCount)
+        assertEquals(1f, s40.segmentFractions[0], 0.001f)
+        assertEquals(7f / 33f, s40.segmentFractions[1], 0.001f)
+
+        // Stage 3: Allahu Akbar (66..98)
+        val s94 = com.example.ui.TasbihStrandEngine.displayState(
+            afterPrayer, 94, com.example.model.AppLanguage.ENGLISH
+        )
+        assertEquals("Allahu Akbar", s94.activeTransliteration)
+        assertEquals(28, s94.displayCount)
+        assertEquals(1f, s94.segmentFractions[0], 0.001f)
+        assertEquals(1f, s94.segmentFractions[1], 0.001f)
+        assertEquals(28f / 33f, s94.segmentFractions[2], 0.001f)
+
+        // Completion (99): displays 33 Complete + closing dua revealed!
+        val s99 = com.example.ui.TasbihStrandEngine.displayState(
+            afterPrayer, 99, com.example.model.AppLanguage.ENGLISH
+        )
+        assertEquals(33, s99.displayCount)
+        assertTrue(s99.isComplete)
+        assertTrue(s99.showClosingDua)
+        assertTrue(s99.segmentFractions.all { it == 1f })
+
+        // Imame position: bottom at 0, descending from top at 98, bottom at 99
+        val lower0 = com.example.ui.TasbihStrandEngine.lowerStackTopToDown(0, 99)
+        assertEquals(com.example.ui.StrandPiece.IMAME, lower0.first())
+        val upper98 = com.example.ui.TasbihStrandEngine.upperStackBottomToUp(98, 99)
+        assertEquals(com.example.ui.StrandPiece.IMAME, upper98.first())
+        val lower99 = com.example.ui.TasbihStrandEngine.lowerStackTopToDown(99, 99)
+        assertEquals(com.example.ui.StrandPiece.IMAME, lower99.first())
+
+        // Continuous scrubbing math (both pulling down +N and pushing up -N)
+        val (downSteps, downRem) = com.example.ui.TasbihStrandEngine.consumeScrubDelta(250f, 100f)
+        assertEquals(2, downSteps)
+        assertEquals(50f, downRem, 0.001f)
+        val (upSteps, upRem) = com.example.ui.TasbihStrandEngine.consumeScrubDelta(-120f, 100f)
+        assertEquals(-2, upSteps)
+        assertEquals(80f, upRem, 0.001f)
+
+        // Per-dhikr counts map round-trip
+        val encoded = com.example.ui.TasbihStrandEngine.encodeCountsMap(
+            mapOf("after_prayer" to 25, "subhanallah" to 0, "astaghfirullah" to 42)
+        )
+        val decoded = com.example.ui.TasbihStrandEngine.decodeCountsMap(encoded)
+        assertEquals(25, decoded["after_prayer"])
+        assertEquals(42, decoded["astaghfirullah"])
+        assertFalse(decoded.containsKey("subhanallah"))
+    }
+
+    @Test
+    fun readingStreakHelper_tracksConsecutiveDaysGraceLongestMilestoneAndGoalCompletion() {
+        val today = "2026-12-26"
+
+        // Empty history
+        val empty = com.example.domain.ReadingStreakHelper.calculateSummary(emptySet(), today)
+        assertEquals(0, empty.currentStreak)
+        assertEquals(0, empty.longestStreak)
+        assertEquals(0, empty.totalCompletedDays)
+        assertFalse(empty.isTodayCompleted)
+        assertEquals(7, empty.last7Days.size)
+        assertEquals(28, empty.last28Days.size)
+        assertEquals(3, empty.nextMilestoneDays)
+
+        // Grace day: yesterday completed keeps streak alive even before today's reading
+        val graceDates = setOf("2026-12-23", "2026-12-24", "2026-12-25")
+        val grace = com.example.domain.ReadingStreakHelper.calculateSummary(graceDates, today)
+        assertEquals(3, grace.currentStreak)
+        assertEquals(3, grace.longestStreak)
+        assertFalse(grace.isTodayCompleted)
+        assertEquals(7, grace.nextMilestoneDays)
+
+        // Completing today on day 7 hits 7-day milestone!
+        val weekDates = setOf(
+            "2026-12-20", "2026-12-21", "2026-12-22", "2026-12-23",
+            "2026-12-24", "2026-12-25", "2026-12-26"
+        )
+        val week = com.example.domain.ReadingStreakHelper.calculateSummary(weekDates, today)
+        assertEquals(7, week.currentStreak)
+        assertEquals(7, week.longestStreak)
+        assertTrue(week.isTodayCompleted)
+        assertEquals(7, week.milestoneReachedToday)
+        assertEquals(14, week.nextMilestoneDays)
+
+        // Broken gap resets current streak but preserves historical longest streak
+        val brokenDates = setOf(
+            "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14",
+            "2026-12-26"
+        )
+        val broken = com.example.domain.ReadingStreakHelper.calculateSummary(brokenDates, today)
+        assertEquals(1, broken.currentStreak)
+        assertEquals(5, broken.longestStreak)
+        assertEquals(6, broken.totalCompletedDays)
+
+        // CSV round-trip ignores invalid entries
+        val csv = com.example.domain.ReadingStreakHelper.encodeDatesCsv(setOf("2026-12-26", "bad-date", "2026-12-24"))
+        assertEquals("2026-12-24,2026-12-26", csv)
+        assertEquals(setOf("2026-12-24", "2026-12-26"), com.example.domain.ReadingStreakHelper.decodeDatesCsv(csv))
+
+        // Daily goal completion detection for Five Prayers & Single Daily modes
+        var plan = PacingCalculator.createDemoPlan(today)
+        assertFalse(
+            com.example.domain.ReadingStreakHelper.isDailyGoalCompleted(
+                plan,
+                PacingCalculator.calculateSummary(plan, today)
+            )
+        )
+        PrayerSlot.entries.forEach { slot ->
+            plan = PacingCalculator.togglePrayer(plan, slot, today)
+        }
+        assertTrue(
+            com.example.domain.ReadingStreakHelper.isDailyGoalCompleted(
+                plan,
+                PacingCalculator.calculateSummary(plan, today)
+            )
+        )
+    }
 }

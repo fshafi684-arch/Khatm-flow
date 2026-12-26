@@ -130,6 +130,8 @@ class MainActivity : ComponentActivity() {
             val recentReads by viewModel.recentReads.collectAsStateWithLifecycle()
             val duaBookmarkIds by viewModel.duaBookmarkIds.collectAsStateWithLifecycle()
             val tasbihState by viewModel.tasbihState.collectAsStateWithLifecycle()
+            val readingStreakSaved by viewModel.readingStreakSaved.collectAsStateWithLifecycle()
+            val streakCelebrationEvent by viewModel.streakCelebrationEvent.collectAsStateWithLifecycle()
             val disabledPrayerReminders by viewModel.disabledPrayerReminders.collectAsStateWithLifecycle()
             val isRefreshingHijri by viewModel.isRefreshingHijri.collectAsStateWithLifecycle()
             val mosqueMapStyle by viewModel.mosqueMapStyle.collectAsStateWithLifecycle()
@@ -481,6 +483,11 @@ class MainActivity : ComponentActivity() {
                                                 },
                                                 onOpenQibla = { showQibla = true },
                                                 onOpenDuaDhikr = { showDuaDhikr = true },
+                                                readingStreak = com.example.domain.ReadingStreakHelper.calculateSummary(
+                                                    completedDatesIso = readingStreakSaved.completedDatesIso,
+                                                    effectiveDateIso = state.effectiveDateIso,
+                                                    language = activeLanguage
+                                                ),
                                                 onOpenMuslimAi = { showMuslimAi = true },
                                                 onOpenBookmarks = { showBookmarks = true },
                                                 onOpenTasbih = { showTasbih = true },
@@ -1138,6 +1145,12 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+                com.example.ui.DailyGoalCelebrationOverlay(
+                    event = streakCelebrationEvent,
+                    appLanguage = activeLanguage,
+                    isDark = uiState.settings.darkModeEnabled,
+                    onDismiss = viewModel::dismissStreakCelebration
+                )
                 }
             }
         }

@@ -56,7 +56,17 @@ data class TasbihSavedState(
     val phraseIndex: Int = 0,
     val count: Int = 0,
     val targetCount: Int = 33,
-    val totalSets: Int = 0
+    val totalSets: Int = 0,
+    val materialCode: String = "kuka_wood",
+    val soundEnabled: Boolean = true,
+    val vibrationEnabled: Boolean = true,
+    val tapToCount: Boolean = true,
+    val volumeDownToCount: Boolean = false,
+    val leftHanded: Boolean = false,
+    val keepScreenOn: Boolean = true,
+    val todayTotal: Int = 0,
+    val todayDateIso: String = "",
+    val countsByDhikrEncoded: String = ""
 )
 
 class PlanPreferencesRepository(private val context: Context) {
@@ -123,7 +133,19 @@ class PlanPreferencesRepository(private val context: Context) {
         val TASBIH_COUNT = intPreferencesKey("tasbih_count")
         val TASBIH_TARGET_COUNT = intPreferencesKey("tasbih_target_count")
         val TASBIH_TOTAL_SETS = intPreferencesKey("tasbih_total_sets")
+        val TASBIH_MATERIAL_CODE = stringPreferencesKey("tasbih_material_code")
+        val TASBIH_SOUND_ENABLED = booleanPreferencesKey("tasbih_sound_enabled")
+        val TASBIH_VIBRATION_ENABLED = booleanPreferencesKey("tasbih_vibration_enabled")
+        val TASBIH_TAP_TO_COUNT = booleanPreferencesKey("tasbih_tap_to_count")
+        val TASBIH_VOLUME_DOWN_COUNT = booleanPreferencesKey("tasbih_volume_down_count")
+        val TASBIH_LEFT_HANDED = booleanPreferencesKey("tasbih_left_handed")
+        val TASBIH_KEEP_SCREEN_ON = booleanPreferencesKey("tasbih_keep_screen_on")
+        val TASBIH_TODAY_TOTAL = intPreferencesKey("tasbih_today_total")
+        val TASBIH_TODAY_DATE_ISO = stringPreferencesKey("tasbih_today_date_iso")
+        val TASBIH_COUNTS_BY_DHIKR = stringPreferencesKey("tasbih_counts_by_dhikr")
         val DISABLED_PRAYER_REMINDERS = stringPreferencesKey("disabled_prayer_reminders")
+        val READING_STREAK_DATES_CSV = stringPreferencesKey("reading_streak_dates_csv")
+        val READING_STREAK_LAST_CELEBRATED = stringPreferencesKey("reading_streak_last_celebrated")
     }
 
     val persistedStateFlow: Flow<PersistedPlanState> = context.khatmFlowDataStore.data.map { prefs ->
@@ -331,7 +353,17 @@ class PlanPreferencesRepository(private val context: Context) {
             phraseIndex = (prefs[Keys.TASBIH_PHRASE_INDEX] ?: 0).coerceAtLeast(0),
             count = (prefs[Keys.TASBIH_COUNT] ?: 0).coerceAtLeast(0),
             targetCount = (prefs[Keys.TASBIH_TARGET_COUNT] ?: 33).coerceAtLeast(0),
-            totalSets = (prefs[Keys.TASBIH_TOTAL_SETS] ?: 0).coerceAtLeast(0)
+            totalSets = (prefs[Keys.TASBIH_TOTAL_SETS] ?: 0).coerceAtLeast(0),
+            materialCode = prefs[Keys.TASBIH_MATERIAL_CODE] ?: "kuka_wood",
+            soundEnabled = prefs[Keys.TASBIH_SOUND_ENABLED] ?: true,
+            vibrationEnabled = prefs[Keys.TASBIH_VIBRATION_ENABLED] ?: true,
+            tapToCount = prefs[Keys.TASBIH_TAP_TO_COUNT] ?: true,
+            volumeDownToCount = prefs[Keys.TASBIH_VOLUME_DOWN_COUNT] ?: false,
+            leftHanded = prefs[Keys.TASBIH_LEFT_HANDED] ?: false,
+            keepScreenOn = prefs[Keys.TASBIH_KEEP_SCREEN_ON] ?: true,
+            todayTotal = (prefs[Keys.TASBIH_TODAY_TOTAL] ?: 0).coerceAtLeast(0),
+            todayDateIso = prefs[Keys.TASBIH_TODAY_DATE_ISO] ?: "",
+            countsByDhikrEncoded = prefs[Keys.TASBIH_COUNTS_BY_DHIKR] ?: ""
         )
     }
 
@@ -341,6 +373,16 @@ class PlanPreferencesRepository(private val context: Context) {
             prefs[Keys.TASBIH_COUNT] = state.count.coerceAtLeast(0)
             prefs[Keys.TASBIH_TARGET_COUNT] = state.targetCount.coerceAtLeast(0)
             prefs[Keys.TASBIH_TOTAL_SETS] = state.totalSets.coerceAtLeast(0)
+            prefs[Keys.TASBIH_MATERIAL_CODE] = state.materialCode
+            prefs[Keys.TASBIH_SOUND_ENABLED] = state.soundEnabled
+            prefs[Keys.TASBIH_VIBRATION_ENABLED] = state.vibrationEnabled
+            prefs[Keys.TASBIH_TAP_TO_COUNT] = state.tapToCount
+            prefs[Keys.TASBIH_VOLUME_DOWN_COUNT] = state.volumeDownToCount
+            prefs[Keys.TASBIH_LEFT_HANDED] = state.leftHanded
+            prefs[Keys.TASBIH_KEEP_SCREEN_ON] = state.keepScreenOn
+            prefs[Keys.TASBIH_TODAY_TOTAL] = state.todayTotal.coerceAtLeast(0)
+            prefs[Keys.TASBIH_TODAY_DATE_ISO] = state.todayDateIso
+            prefs[Keys.TASBIH_COUNTS_BY_DHIKR] = state.countsByDhikrEncoded
         }
     }
 
@@ -354,6 +396,24 @@ class PlanPreferencesRepository(private val context: Context) {
     suspend fun saveDisabledPrayerReminders(disabledKeys: Set<String>) {
         context.khatmFlowDataStore.edit { prefs ->
             prefs[Keys.DISABLED_PRAYER_REMINDERS] = disabledKeys.sorted().joinToString(",")
+        }
+    }
+
+    val readingStreakFlow: Flow<com.example.domain.ReadingStreakSavedData> =
+        context.khatmFlowDataStore.data.map { prefs ->
+            com.example.domain.ReadingStreakSavedData(
+                completedDatesIso = com.example.domain.ReadingStreakHelper.decodeDatesCsv(
+                    prefs[Keys.READING_STREAK_DATES_CSV] ?: ""
+                ),
+                lastCelebratedDateIso = prefs[Keys.READING_STREAK_LAST_CELEBRATED] ?: ""
+            )
+        }
+
+    suspend fun saveReadingStreak(data: com.example.domain.ReadingStreakSavedData) {
+        context.khatmFlowDataStore.edit { prefs ->
+            prefs[Keys.READING_STREAK_DATES_CSV] =
+                com.example.domain.ReadingStreakHelper.encodeDatesCsv(data.completedDatesIso)
+            prefs[Keys.READING_STREAK_LAST_CELEBRATED] = data.lastCelebratedDateIso
         }
     }
 

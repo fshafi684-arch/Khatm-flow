@@ -473,12 +473,21 @@ private fun ChatBubble(
             border = if (message.isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.widthIn(max = 300.dp)
         ) {
-            Text(
-                text = message.text,
-                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                color = if (message.isUser) Color.White else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-            )
+            if (message.isUser) {
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            } else {
+                ModernAiRichText(
+                    text = message.text,
+                    textColor = MaterialTheme.colorScheme.onSurface,
+                    accentColor = DeepEmerald,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                )
+            }
         }
     }
 }

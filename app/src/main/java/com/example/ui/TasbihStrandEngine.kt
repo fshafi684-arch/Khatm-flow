@@ -1,0 +1,612 @@
+package com.example.ui
+
+import androidx.compose.ui.graphics.Color
+import com.example.R
+import com.example.model.AppLanguage
+import kotlin.math.floor
+
+/**
+ * Photorealistic bead materials extracted directly from the reference Tasbih Beads app:
+ * - Kuka Wood (walnut wood grain spheres, brushed gold collar & finial, twisted gold cord)
+ * - Amber (elongated translucent honey ovals with visible internal cord, gold collar & finial)
+ * - Oltu Stone (glossy obsidian-black spheres, brushed silver collar & finial, silver-grey cord)
+ */
+enum class TasbihMaterial(
+    val code: String,
+    val beadDrawableRes: Int,
+    val imameDrawableRes: Int,
+    val cordDrawableRes: Int,
+    val clickSoundRes: Int,
+    val accentColor: Color,
+    val glowColor: Color,
+    val beadHeightToWidth: Float,
+    val imameHeightToWidth: Float
+) {
+    KUKA_WOOD(
+        code = "kuka_wood",
+        beadDrawableRes = R.drawable.tasbih_kuka_bead,
+        imameDrawableRes = R.drawable.tasbih_kuka_imame,
+        cordDrawableRes = R.drawable.tasbih_kuka_cord,
+        clickSoundRes = R.raw.tasbih_kuka_click,
+        accentColor = Color(0xFFE0A96D),
+        glowColor = Color(0xFF1A120A),
+        beadHeightToWidth = 162f / 175f,
+        imameHeightToWidth = 418f / 179f
+    ),
+    AMBER(
+        code = "amber",
+        beadDrawableRes = R.drawable.tasbih_amber_bead,
+        imameDrawableRes = R.drawable.tasbih_amber_imame,
+        cordDrawableRes = R.drawable.tasbih_amber_cord,
+        clickSoundRes = R.raw.tasbih_amber_click,
+        accentColor = Color(0xFFE89E36),
+        glowColor = Color(0xFF1E1407),
+        beadHeightToWidth = 217f / 161f,
+        imameHeightToWidth = 418f / 179f
+    ),
+    OLTU_STONE(
+        code = "oltu_stone",
+        beadDrawableRes = R.drawable.tasbih_oltu_bead,
+        imameDrawableRes = R.drawable.tasbih_oltu_imame,
+        cordDrawableRes = R.drawable.tasbih_oltu_cord,
+        clickSoundRes = R.raw.tasbih_oltu_click,
+        accentColor = Color(0xFFE4E4E4),
+        glowColor = Color(0xFF17181A),
+        beadHeightToWidth = 162f / 175f,
+        imameHeightToWidth = 418f / 179f
+    );
+
+    fun label(language: AppLanguage): String = when (this) {
+        KUKA_WOOD -> when (language) {
+            AppLanguage.AMHARIC -> "ኩካ እንጨት"
+            AppLanguage.OROMIC -> "Muka Kukaa"
+            AppLanguage.ARABIC -> "خشب الكوك"
+            AppLanguage.ENGLISH -> "Kuka wood"
+        }
+        AMBER -> when (language) {
+            AppLanguage.AMHARIC -> "አምበር"
+            AppLanguage.OROMIC -> "Anbar"
+            AppLanguage.ARABIC -> "كهرمان"
+            AppLanguage.ENGLISH -> "Amber"
+        }
+        OLTU_STONE -> when (language) {
+            AppLanguage.AMHARIC -> "ኦልቱ ድንጋይ"
+            AppLanguage.OROMIC -> "Dhagaa Oltuu"
+            AppLanguage.ARABIC -> "حجر أولتو"
+            AppLanguage.ENGLISH -> "Oltu stone"
+        }
+    }
+
+    companion object {
+        fun fromCode(code: String?): TasbihMaterial =
+            entries.firstOrNull { it.code == code } ?: KUKA_WOOD
+    }
+}
+
+enum class StrandPiece {
+    BEAD,
+    IMAME
+}
+
+internal data class TasbihPhaseText(
+    val arabic: String,
+    val transliteration: String,
+    val meaningEn: String,
+    val meaningAm: String,
+    val meaningOm: String,
+    val meaningAr: String
+) {
+    fun localizedMeaning(language: AppLanguage): String = when (language) {
+        AppLanguage.AMHARIC -> meaningAm
+        AppLanguage.OROMIC -> meaningOm
+        AppLanguage.ARABIC -> meaningAr
+        AppLanguage.ENGLISH -> meaningEn
+    }
+}
+
+internal data class TasbihDhikrItem(
+    val id: String,
+    val titleEn: String,
+    val titleAm: String,
+    val titleOm: String,
+    val titleAr: String,
+    val listSubtitleEn: String,
+    val listSubtitleAm: String,
+    val listSubtitleOm: String,
+    val listSubtitleAr: String,
+    val arabicHeader: String,
+    val totalTarget: Int, // 0 = Free count (infinite)
+    val phases: List<TasbihPhaseText>,
+    val isAfterPrayerRitual: Boolean = false
+) {
+    fun localizedTitle(language: AppLanguage): String = when (language) {
+        AppLanguage.AMHARIC -> titleAm
+        AppLanguage.OROMIC -> titleOm
+        AppLanguage.ARABIC -> titleAr
+        AppLanguage.ENGLISH -> titleEn
+    }
+
+    fun localizedSubtitle(language: AppLanguage): String = when (language) {
+        AppLanguage.AMHARIC -> listSubtitleAm
+        AppLanguage.OROMIC -> listSubtitleOm
+        AppLanguage.ARABIC -> listSubtitleAr
+        AppLanguage.ENGLISH -> listSubtitleEn
+    }
+}
+
+internal data class TasbihDisplayState(
+    val activeArabic: String,
+    val activeTransliteration: String,
+    val activeMeaning: String,
+    val displayCount: Int,
+    val displayTarget: Int, // 0 = free count
+    val phaseIndex: Int, // 0..2
+    val segmentFractions: List<Float>, // 3 slim bars for After prayer / 100 / 33, 1 for Free count cycle
+    val isComplete: Boolean,
+    val showClosingDua: Boolean
+)
+
+internal object TasbihDhikrCatalog {
+    const val CLOSING_DUA_ARABIC =
+        "لَا إِلَٰهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَىٰ كُلِّ شَيْءٍ قَدِيرٌ"
+
+    val items: List<TasbihDhikrItem> = listOf(
+        TasbihDhikrItem(
+            id = "after_prayer",
+            titleEn = "After prayer",
+            titleAm = "ከሰላት በኋላ",
+            titleOm = "Salaata booda",
+            titleAr = "أذكار بعد الصلاة",
+            listSubtitleEn = "33 Subhanallah, 33 Alhamdulillah, 33 Allahu Akbar",
+            listSubtitleAm = "33 ሱብሓነላህ፣ 33 አልሐምዱሊላህ፣ 33 አላሁ አክበር",
+            listSubtitleOm = "33 Subhaanallaah, 33 Alhamdulillah, 33 Allaahu Akbar",
+            listSubtitleAr = "33 سبحان الله، 33 الحمد لله، 33 الله أكبر",
+            arabicHeader = "",
+            totalTarget = 99,
+            isAfterPrayerRitual = true,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "سُبْحَانَ اللَّهِ",
+                    transliteration = "Subhanallah",
+                    meaningEn = "Glory be to Allah",
+                    meaningAm = "አላህ ጥራት ይገባው",
+                    meaningOm = "Allaahn qulqullaa'aadha",
+                    meaningAr = "تنزيه الله عن كل نقص"
+                ),
+                TasbihPhaseText(
+                    arabic = "الْحَمْدُ لِلَّهِ",
+                    transliteration = "Alhamdulillah",
+                    meaningEn = "All praise is for Allah",
+                    meaningAm = "ምስጋና ሁሉ ለአላህ ይገባው",
+                    meaningOm = "Faaruun hundi kan Allaahi",
+                    meaningAr = "الثناء والشكر لله وحده"
+                ),
+                TasbihPhaseText(
+                    arabic = "اللَّهُ أَكْبَرُ",
+                    transliteration = "Allahu Akbar",
+                    meaningEn = "Allah is the Greatest",
+                    meaningAm = "አላህ ከሁሉም ታላቅ ነው",
+                    meaningOm = "Allaahn hundarra guddaadha",
+                    meaningAr = "الله أكبر من كل شيء"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "subhanallah",
+            titleEn = "Subhanallah",
+            titleAm = "ሱብሓነላህ",
+            titleOm = "Subhaanallaah",
+            titleAr = "سبحان الله",
+            listSubtitleEn = "Glory be to Allah",
+            listSubtitleAm = "አላህ ጥራት ይገባው",
+            listSubtitleOm = "Allaahn qulqullaa'aadha",
+            listSubtitleAr = "تنزيه الله عن كل نقص",
+            arabicHeader = "سُبْحَانَ اللَّهِ",
+            totalTarget = 33,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "سُبْحَانَ اللَّهِ",
+                    transliteration = "Subhanallah",
+                    meaningEn = "Glory be to Allah",
+                    meaningAm = "አላህ ጥራት ይገባው",
+                    meaningOm = "Allaahn qulqullaa'aadha",
+                    meaningAr = "تنزيه الله عن كل نقص"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "alhamdulillah",
+            titleEn = "Alhamdulillah",
+            titleAm = "አልሐምዱሊላህ",
+            titleOm = "Alhamdulillah",
+            titleAr = "الحمد لله",
+            listSubtitleEn = "All praise is for Allah",
+            listSubtitleAm = "ምስጋና ሁሉ ለአላህ ይገባው",
+            listSubtitleOm = "Faaruun hundi kan Allaahi",
+            listSubtitleAr = "الثناء والشكر لله وحده",
+            arabicHeader = "الْحَمْدُ لِلَّهِ",
+            totalTarget = 33,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "الْحَمْدُ لِلَّهِ",
+                    transliteration = "Alhamdulillah",
+                    meaningEn = "All praise is for Allah",
+                    meaningAm = "ምስጋና ሁሉ ለአላህ ይገባው",
+                    meaningOm = "Faaruun hundi kan Allaahi",
+                    meaningAr = "الثناء والشكر لله وحده"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "allahu_akbar",
+            titleEn = "Allahu Akbar",
+            titleAm = "አላሁ አክበር",
+            titleOm = "Allaahu Akbar",
+            titleAr = "الله أكبر",
+            listSubtitleEn = "Allah is the Greatest",
+            listSubtitleAm = "አላህ ከሁሉም ታላቅ ነው",
+            listSubtitleOm = "Allaahn hundarra guddaadha",
+            listSubtitleAr = "الله أكبر من كل شيء",
+            arabicHeader = "اللَّهُ أَكْبَرُ",
+            totalTarget = 33,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "اللَّهُ أَكْبَرُ",
+                    transliteration = "Allahu Akbar",
+                    meaningEn = "Allah is the Greatest",
+                    meaningAm = "አላህ ከሁሉም ታላቅ ነው",
+                    meaningOm = "Allaahn hundarra guddaadha",
+                    meaningAr = "الله أكبر من كل شيء"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "la_ilaha_illallah",
+            titleEn = "La ilaha illallah",
+            titleAm = "ላ ኢላሀ ኢለላህ",
+            titleOm = "Laa ilaaha illallaah",
+            titleAr = "لا إله إلا الله",
+            listSubtitleEn = "There is no god but Allah",
+            listSubtitleAm = "ከአላህ በስተቀር የሚመለክ የለም",
+            listSubtitleOm = "Allaah malee kan gabbaramu hin jiru",
+            listSubtitleAr = "لا معبود بحق إلا الله",
+            arabicHeader = "لَا إِلَٰهَ إِلَّا اللَّهُ",
+            totalTarget = 100,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "لَا إِلَٰهَ إِلَّا اللَّهُ",
+                    transliteration = "La ilaha illallah",
+                    meaningEn = "There is no god but Allah",
+                    meaningAm = "ከአላህ በስተቀር የሚመለክ የለም",
+                    meaningOm = "Allaah malee kan gabbaramu hin jiru",
+                    meaningAr = "لا معبود بحق إلا الله"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "astaghfirullah",
+            titleEn = "Astaghfirullah",
+            titleAm = "አስተግፊሩላህ",
+            titleOm = "Astaghfirullaah",
+            titleAr = "أستغفر الله",
+            listSubtitleEn = "I ask Allah for forgiveness",
+            listSubtitleAm = "ከአላህ ምሕረትን እጠይቃለሁ",
+            listSubtitleOm = "Allaah irraa araarama nan gaafadha",
+            listSubtitleAr = "أطلب المغفرة من الله",
+            arabicHeader = "أَسْتَغْفِرُ اللَّهَ",
+            totalTarget = 100,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "أَسْتَغْفِرُ اللَّهَ",
+                    transliteration = "Astaghfirullah",
+                    meaningEn = "I ask Allah for forgiveness",
+                    meaningAm = "ከአላህ ምሕረትን እጠይቃለሁ",
+                    meaningOm = "Allaah irraa araarama nan gaafadha",
+                    meaningAr = "أطلب المغفرة من الله"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "salawat",
+            titleEn = "Allahumma salli ala Muhammad",
+            titleAm = "አላሁመ ሰሊ ዓላ ሙሐመድ",
+            titleOm = "Allaahumma salli alaa Muhammad",
+            titleAr = "اللهم صل على محمد",
+            listSubtitleEn = "O Allah, send blessings upon Muhammad",
+            listSubtitleAm = "አላህ ሆይ በሙሐመድ ላይ ሰላትን አውርድ",
+            listSubtitleOm = "Yaa Allaah Muhammad irratti rahmata buusi",
+            listSubtitleAr = "صلاة وسلام على النبي محمد",
+            arabicHeader = "اللَّهُمَّ صَلِّ عَلَىٰ مُحَمَّدٍ",
+            totalTarget = 100,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "اللَّهُمَّ صَلِّ عَلَىٰ مُحَمَّدٍ",
+                    transliteration = "Allahumma salli ala Muhammad",
+                    meaningEn = "O Allah, send blessings upon Muhammad",
+                    meaningAm = "አላህ ሆይ በሙሐመድ ላይ ሰላትን አውርድ",
+                    meaningOm = "Yaa Allaah Muhammad irratti rahmata buusi",
+                    meaningAr = "صلاة وسلام على النبي محمد"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "subhanallahi_wa_bihamdihi",
+            titleEn = "Subhanallahi wa bihamdihi",
+            titleAm = "ሱብሓነላሂ ወቢሐምዲሂ",
+            titleOm = "Subhaanallaahi wa bihamdihii",
+            titleAr = "سبحان الله وبحمده",
+            listSubtitleEn = "Glory be to Allah, and praise be to Him",
+            listSubtitleAm = "አላህ ጥራትና ምስጋና ይገባው",
+            listSubtitleOm = "Allaahn qulqulluu fi faarfamaadha",
+            listSubtitleAr = "تنزيه الله وحمده",
+            arabicHeader = "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ",
+            totalTarget = 100,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ",
+                    transliteration = "Subhanallahi wa bihamdihi",
+                    meaningEn = "Glory be to Allah, and praise be to Him",
+                    meaningAm = "አላህ ጥራትና ምስጋና ይገባው",
+                    meaningOm = "Allaahn qulqulluu fi faarfamaadha",
+                    meaningAr = "تنزيه الله وحمده"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "la_hawla",
+            titleEn = "La hawla wa la quwwata illa billah",
+            titleAm = "ላ ሐውለ ወላ ቁወተ ኢላ ቢላህ",
+            titleOm = "Laa hawla walaa quwwata illaa billaah",
+            titleAr = "لا حول ولا قوة إلا بالله",
+            listSubtitleEn = "There is no power and no strength except with Allah",
+            listSubtitleAm = "ብልሃትም ኃይልም በአላህ እንጂ የለም",
+            listSubtitleOm = "Humniifi dandeettiin Allaah malee hin jiru",
+            listSubtitleAr = "الاستعانة التامة بالله",
+            arabicHeader = "لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ",
+            totalTarget = 100,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللَّهِ",
+                    transliteration = "La hawla wa la quwwata illa billah",
+                    meaningEn = "There is no power and no strength except with Allah",
+                    meaningAm = "ብልሃትም ኃይልም በአላህ እንጂ የለም",
+                    meaningOm = "Humniifi dandeettiin Allaah malee hin jiru",
+                    meaningAr = "الاستعانة التامة بالله"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "hasbunallah",
+            titleEn = "Hasbunallahu wa ni'mal wakil",
+            titleAm = "ሐስቡነላሁ ወኒዕመል ወኪል",
+            titleOm = "Hasbunallaahu wa ni'mal wakiil",
+            titleAr = "حسبنا الله ونعم الوكيل",
+            listSubtitleEn = "Allah is enough for us, and He is the best guardian",
+            listSubtitleAm = "አላህ በቂያችን ነው እርሱም ምርጥ መጠጊያ ነው",
+            listSubtitleOm = "Allaahn nuuf gahaadha; eegaa gaariidhas",
+            listSubtitleAr = "الله كافينا وهو خير وكيل",
+            arabicHeader = "حَسْبُنَا اللَّهُ وَنِعْمَ الْوَكِيلُ",
+            totalTarget = 100,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "حَسْبُنَا اللَّهُ وَنِعْمَ الْوَكِيلُ",
+                    transliteration = "Hasbunallahu wa ni'mal wakil",
+                    meaningEn = "Allah is enough for us, and He is the best guardian",
+                    meaningAm = "አላህ በቂያችን ነው እርሱም ምርጥ መጠጊያ ነው",
+                    meaningOm = "Allaahn nuuf gahaadha; eegaa gaariidhas",
+                    meaningAr = "الله كافينا وهو خير وكيل"
+                )
+            )
+        ),
+        TasbihDhikrItem(
+            id = "free_count",
+            titleEn = "Free count",
+            titleAm = "ነፃ ቆጠራ",
+            titleOm = "Lakkaa'a bilisaa",
+            titleAr = "عداد حر",
+            listSubtitleEn = "Count anything, with a marker every 33",
+            listSubtitleAm = "በየ 33 ዶቃው ምልክት ያለው ነፃ ቆጠራ",
+            listSubtitleOm = "Waan barbaaddan lakkaa'aa; mallattoo 33 irratti",
+            listSubtitleAr = "اذكر بحرية مع فاصل كل 33",
+            arabicHeader = "",
+            totalTarget = 0,
+            phases = listOf(
+                TasbihPhaseText(
+                    arabic = "",
+                    transliteration = "Free count",
+                    meaningEn = "Marker every 33 beads",
+                    meaningAm = "በየ 33 ዶቃው ምልክት",
+                    meaningOm = "Mallattoo kollaa 33 irratti",
+                    meaningAr = "فاصل كل 33 خرزة"
+                )
+            )
+        )
+    )
+
+    fun byIndex(index: Int): TasbihDhikrItem =
+        items.getOrElse(index.coerceIn(0, items.lastIndex)) { items.first() }
+}
+
+/**
+ * Pure strand & physics math engine for the full-screen Tasbih experience:
+ * - Maps After Prayer's 99-bead ritual cleanly into three 33-bead stages.
+ * - Positions the pointed minaret imame right below the cord gap at 0 / 33 / 66 / 99 / target
+ *   and reveals it descending from above right before the marker (count 32, 65, 98, ...).
+ * - Converts continuous vertical drag deltas into exact discrete bead crossings for pixel-locked scrubbing.
+ */
+internal object TasbihStrandEngine {
+
+    fun displayState(
+        item: TasbihDhikrItem,
+        rawCount: Int,
+        language: AppLanguage
+    ): TasbihDisplayState {
+        val count = rawCount.coerceAtLeast(0)
+
+        if (item.isAfterPrayerRitual) {
+            val clamped = count.coerceAtMost(99)
+            val isComplete = clamped >= 99
+            val phaseIndex = when {
+                clamped < 33 -> 0
+                clamped < 66 -> 1
+                else -> 2
+            }
+            val displayCount = when {
+                isComplete -> 33
+                clamped < 33 -> clamped
+                clamped < 66 -> clamped - 33
+                else -> clamped - 66
+            }
+            val bar1 = (clamped / 33f).coerceIn(0f, 1f)
+            val bar2 = ((clamped - 33) / 33f).coerceIn(0f, 1f)
+            val bar3 = ((clamped - 66) / 33f).coerceIn(0f, 1f)
+            val phase = item.phases[phaseIndex]
+            return TasbihDisplayState(
+                activeArabic = phase.arabic,
+                activeTransliteration = phase.transliteration,
+                activeMeaning = phase.localizedMeaning(language),
+                displayCount = displayCount,
+                displayTarget = 33,
+                phaseIndex = phaseIndex,
+                segmentFractions = listOf(bar1, bar2, bar3),
+                isComplete = isComplete,
+                showClosingDua = isComplete
+            )
+        }
+
+        val phase = item.phases.first()
+        if (item.totalTarget == 0) {
+            val cyclePos = count % 33
+            return TasbihDisplayState(
+                activeArabic = "",
+                activeTransliteration = item.localizedTitle(language),
+                activeMeaning = phase.localizedMeaning(language),
+                displayCount = count,
+                displayTarget = 0,
+                phaseIndex = 0,
+                segmentFractions = listOf(cyclePos / 33f),
+                isComplete = false,
+                showClosingDua = false
+            )
+        }
+
+        val clamped = count.coerceAtMost(item.totalTarget)
+        val isComplete = clamped >= item.totalTarget
+        val segments = if (item.totalTarget == 100) {
+            listOf(
+                (clamped / 33f).coerceIn(0f, 1f),
+                ((clamped - 33) / 33f).coerceIn(0f, 1f),
+                ((clamped - 66) / 34f).coerceIn(0f, 1f)
+            )
+        } else {
+            val segLen = item.totalTarget / 3f
+            listOf(
+                (clamped / segLen).coerceIn(0f, 1f),
+                ((clamped - segLen) / segLen).coerceIn(0f, 1f),
+                ((clamped - segLen * 2f) / (item.totalTarget - segLen * 2f)).coerceIn(0f, 1f)
+            )
+        }
+        return TasbihDisplayState(
+            activeArabic = phase.arabic,
+            activeTransliteration = phase.transliteration,
+            activeMeaning = phase.localizedMeaning(language),
+            displayCount = clamped,
+            displayTarget = item.totalTarget,
+            phaseIndex = 0,
+            segmentFractions = segments,
+            isComplete = isComplete,
+            showClosingDua = false
+        )
+    }
+
+    /**
+     * Returns true if the given count sits on a bead cycle marker (imame lands below the gap).
+     */
+    fun isMarkerCount(count: Int, totalTarget: Int): Boolean {
+        if (count <= 0) return true
+        if (totalTarget > 0 && count >= totalTarget) return true
+        return count % 33 == 0
+    }
+
+    /**
+     * Lower (pulled) stack ordered TOP -> DOWN starting directly beneath the exposed cord gap.
+     */
+    fun lowerStackTopToDown(count: Int, totalTarget: Int, maxVisible: Int = 5): List<StrandPiece> {
+        val result = mutableListOf<StrandPiece>()
+        val c = count.coerceAtLeast(0)
+        if (c == 0) {
+            result.add(StrandPiece.IMAME)
+            repeat((maxVisible - 1).coerceAtLeast(0)) { result.add(StrandPiece.BEAD) }
+            return result
+        }
+        var current = c
+        while (result.size < maxVisible && current >= 1) {
+            if (isMarkerCount(current, totalTarget) && current > 0) {
+                result.add(StrandPiece.IMAME)
+            } else {
+                result.add(StrandPiece.BEAD)
+            }
+            current -= 1
+        }
+        if (result.size < maxVisible && current == 0) {
+            result.add(StrandPiece.IMAME)
+        }
+        while (result.size < maxVisible) {
+            result.add(StrandPiece.BEAD)
+        }
+        return result
+    }
+
+    /**
+     * Upper (waiting) stack ordered BOTTOM -> UP starting directly above the exposed cord gap.
+     * Shows the pointed minaret imame descending right behind the final bead of every 33-cycle!
+     */
+    fun upperStackBottomToUp(count: Int, totalTarget: Int, maxVisible: Int = 5): List<StrandPiece> {
+        val result = mutableListOf<StrandPiece>()
+        val c = count.coerceAtLeast(0)
+        var next = c + 1
+        while (result.size < maxVisible) {
+            val isNextMarker = isMarkerCount(next, totalTarget)
+            if (totalTarget > 0 && next > totalTarget) {
+                result.add(StrandPiece.BEAD)
+            } else if (isNextMarker && next != c) {
+                result.add(StrandPiece.IMAME)
+            } else {
+                result.add(StrandPiece.BEAD)
+            }
+            next += 1
+        }
+        return result
+    }
+
+    /**
+     * Converts a continuous vertical drag accumulator (in px) into discrete bead steps crossed
+     * (+1 per bead pulled downward, -1 per bead pushed upward) and the remaining pixel offset.
+     */
+    fun consumeScrubDelta(accumulatedPx: Float, beadPitchPx: Float): Pair<Int, Float> {
+        if (beadPitchPx <= 1f) return 0 to 0f
+        val steps = floor(accumulatedPx / beadPitchPx).toInt()
+        val remainder = accumulatedPx - steps * beadPitchPx
+        return steps to remainder
+    }
+
+    fun encodeCountsMap(counts: Map<String, Int>): String =
+        counts.entries
+            .filter { it.value > 0 }
+            .joinToString(",") { "${it.key}:${it.value}" }
+
+    fun decodeCountsMap(encoded: String): MutableMap<String, Int> {
+        val map = mutableMapOf<String, Int>()
+        if (encoded.isBlank()) return map
+        encoded.split(",").forEach { entry ->
+            val parts = entry.split(":")
+            if (parts.size == 2) {
+                val value = parts[1].toIntOrNull()
+                if (value != null && value > 0) {
+                    map[parts[0]] = value
+                }
+            }
+        }
+        return map
+    }
+}

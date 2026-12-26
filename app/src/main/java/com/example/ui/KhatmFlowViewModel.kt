@@ -204,6 +204,18 @@ class KhatmFlowViewModel(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = emptySet()
         )
+    val readingStreakSaved: StateFlow<com.example.domain.ReadingStreakSavedData> =
+        repository.readingStreakFlow
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = com.example.domain.ReadingStreakSavedData()
+            )
+    private val _streakCelebrationEvent =
+        MutableStateFlow<com.example.domain.StreakCelebrationEvent?>(null)
+    val streakCelebrationEvent: StateFlow<com.example.domain.StreakCelebrationEvent?> =
+        _streakCelebrationEvent.asStateFlow()
+    private var celebrationSeq = 0L
     val mushafCachedCounts: StateFlow<Map<String, Int>> = mushafPageRepository.cachedCounts
     val mushafDownloadProgress: StateFlow<MushafDownloadProgress?> = mushafPageRepository.downloadProgress
     private var activeMushafDownloadJob: kotlinx.coroutines.Job? = null
@@ -498,6 +510,72 @@ class KhatmFlowViewModel(
         resumePausePreview.value = null
     }
 
+    fun dismissStreakCelebration() {
+        _streakCelebrationEvent.value = null
+    }
+
+    private suspend fun syncStreakAfterGoalChange(
+        previousPlan: com.example.model.ReadingPlan,
+        updatedPlan: com.example.model.ReadingPlan,
+        effectiveDateIso: String,
+        language: AppLanguage
+    ) {
+        val prevSummary = PacingCalculator.calculateSummary(previousPlan, effectiveDateIso)
+        val nextSummary = PacingCalculator.calculateSummary(updatedPlan, effectiveDateIso)
+        val wasComplete = com.example.domain.ReadingStreakHelper.isDailyGoalCompleted(previousPlan, prevSummary)
+        val isComplete = com.example.domain.ReadingStreakHelper.isDailyGoalCompleted(updatedPlan, nextSummary)
+
+        val currentStreakData = readingStreakSaved.value
+        val prevStreakSummary = com.example.domain.ReadingStreakHelper.calculateSummary(
+            completedDatesIso = currentStreakData.completedDatesIso,
+            effectiveDateIso = effectiveDateIso,
+            language = language
+        )
+
+        if (isComplete) {
+            val nextDates = currentStreakData.completedDatesIso + effectiveDateIso
+            val shouldCelebrate = (!wasComplete || nextSummary.isKhatmComplete) &&
+                currentStreakData.lastCelebratedDateIso != effectiveDateIso
+            val nextCelebrated = if (shouldCelebrate) effectiveDateIso else currentStreakData.lastCelebratedDateIso
+
+            repository.saveReadingStreak(
+                com.example.domain.ReadingStreakSavedData(
+                    completedDatesIso = nextDates,
+                    lastCelebratedDateIso = nextCelebrated
+                )
+            )
+            if (shouldCelebrate) {
+                val updatedStreakSummary = com.example.domain.ReadingStreakHelper.calculateSummary(
+                    completedDatesIso = nextDates,
+                    effectiveDateIso = effectiveDateIso,
+                    language = language
+                )
+                celebrationSeq += 1L
+                _streakCelebrationEvent.value = com.example.domain.StreakCelebrationEvent(
+                    streakDays = updatedStreakSummary.currentStreak,
+                    longestStreak = updatedStreakSummary.longestStreak,
+                    isNewRecord = updatedStreakSummary.currentStreak > prevStreakSummary.longestStreak,
+                    milestoneDays = updatedStreakSummary.milestoneReachedToday,
+                    isKhatmComplete = nextSummary.isKhatmComplete,
+                    eventId = System.currentTimeMillis() + celebrationSeq
+                )
+            }
+        } else if (wasComplete && effectiveDateIso in currentStreakData.completedDatesIso) {
+            val nextDates = currentStreakData.completedDatesIso - effectiveDateIso
+            val nextCelebrated = if (currentStreakData.lastCelebratedDateIso == effectiveDateIso) {
+                ""
+            } else {
+                currentStreakData.lastCelebratedDateIso
+            }
+            repository.saveReadingStreak(
+                com.example.domain.ReadingStreakSavedData(
+                    completedDatesIso = nextDates,
+                    lastCelebratedDateIso = nextCelebrated
+                )
+            )
+        }
+    }
+
     // Reading & Manual Page Actions
     fun togglePrayer(slot: PrayerSlot) {
         val state = uiState.value as? KhatmFlowUiState.Dashboard ?: return
@@ -506,6 +584,7 @@ class KhatmFlowViewModel(
         pageInputError.value = null
         viewModelScope.launch {
             repository.savePlan(updated)
+            syncStreakAfterGoalChange(state.plan, updated, state.effectiveDateIso, state.settings.appLanguage)
         }
     }
 
@@ -516,6 +595,7 @@ class KhatmFlowViewModel(
         pageInputError.value = null
         viewModelScope.launch {
             repository.savePlan(updated)
+            syncStreakAfterGoalChange(state.plan, updated, state.effectiveDateIso, state.settings.appLanguage)
         }
     }
 

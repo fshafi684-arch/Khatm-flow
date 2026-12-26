@@ -173,6 +173,7 @@ fun DashboardScreen(
     onOpenQuranHub: () -> Unit = {},
     onOpenQibla: () -> Unit = {},
     onOpenDuaDhikr: () -> Unit = {},
+    readingStreak: com.example.domain.ReadingStreakSummary? = null,
     onOpenMuslimAi: () -> Unit = {},
     onOpenBookmarks: () -> Unit = {},
     onOpenTasbih: () -> Unit = {},
@@ -303,6 +304,15 @@ fun DashboardScreen(
                     ramadanCountdownDays = ramadanCountdownDays,
                     isDark = isDark
                 )
+
+                // Daily Reading Streak Tracker Card
+                if (readingStreak != null) {
+                    DailyReadingStreakCard(
+                        streak = readingStreak,
+                        appLanguage = appLanguage,
+                        isDark = isDark
+                    )
+                }
 
             // Non-Judgmental Recalibration Banner (hidden when Paused, shown when behind >= 1 day)
             AnimatedVisibility(visible = summary.showRecalibrationBanner && summary.recalibrationPreview != null) {
