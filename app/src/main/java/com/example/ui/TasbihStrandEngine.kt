@@ -44,8 +44,8 @@ enum class TasbihMaterial(
         ),
         dividerSoundRes = R.raw.tasbih_kuka_divider,
         reverseSoundRes = R.raw.tasbih_kuka_reverse,
-        accentColor = Color(0xFFE0A96D),
-        glowColor = Color(0xFF1A120A),
+        accentColor = Color(0xFFDEA36C),
+        glowColor = Color(0xFF140D07),
         beadHeightToWidth = 162f / 175f,
         dividerHeightToWidth = 72f / 230f,
         imameHeightToWidth = 418f / 179f
@@ -66,8 +66,8 @@ enum class TasbihMaterial(
         ),
         dividerSoundRes = R.raw.tasbih_amber_divider,
         reverseSoundRes = R.raw.tasbih_amber_reverse,
-        accentColor = Color(0xFFE89E36),
-        glowColor = Color(0xFF1E1407),
+        accentColor = Color(0xFFF5AC3E),
+        glowColor = Color(0xFF160E05),
         beadHeightToWidth = 217f / 161f,
         dividerHeightToWidth = 90f / 234f,
         imameHeightToWidth = 418f / 179f
@@ -89,8 +89,8 @@ enum class TasbihMaterial(
         ),
         dividerSoundRes = R.raw.tasbih_oltu_divider,
         reverseSoundRes = R.raw.tasbih_oltu_click,
-        accentColor = Color(0xFFE4E4E4),
-        glowColor = Color(0xFF17181A),
+        accentColor = Color(0xFFE6E5E2),
+        glowColor = Color(0xFF111214),
         beadHeightToWidth = 162f / 175f,
         dividerHeightToWidth = 90f / 232f,
         imameHeightToWidth = 418f / 179f
@@ -477,14 +477,19 @@ internal object TasbihDhikrCatalog {
  */
 internal object TasbihStrandEngine {
 
+    val TARGET_OPTIONS: List<Int> = listOf(33, 99, 100, 1000, 0) // 0 = No limit
+
     fun displayState(
         item: TasbihDhikrItem,
         rawCount: Int,
-        language: AppLanguage
+        language: AppLanguage,
+        targetOverride: Int? = null
     ): TasbihDisplayState {
         val count = rawCount.coerceAtLeast(0)
+        val effectiveTarget = (targetOverride ?: item.totalTarget).coerceAtLeast(0)
 
-        if (item.isAfterPrayerRitual) {
+        // Broken 3-segment progress bar ONLY for 33-partition multi-stage Salah dhikr (After prayer, target 99)
+        if (item.isAfterPrayerRitual && effectiveTarget == 99) {
             val clamped = count.coerceAtMost(99)
             val isComplete = clamped >= 99
             val phaseIndex = when {
@@ -516,128 +521,143 @@ internal object TasbihStrandEngine {
         }
 
         val phase = item.phases.first()
-        if (item.totalTarget == 0) {
-            val cyclePos = count % 33
+        val displayTitle = if (item.id == "free_count") item.localizedTitle(language) else phase.transliteration
+        if (effectiveTarget == 0) {
             return TasbihDisplayState(
-                activeArabic = "",
-                activeTransliteration = item.localizedTitle(language),
+                activeArabic = phase.arabic,
+                activeTransliteration = displayTitle,
                 activeMeaning = phase.localizedMeaning(language),
                 displayCount = count,
                 displayTarget = 0,
                 phaseIndex = 0,
-                segmentFractions = listOf(cyclePos / 33f),
+                segmentFractions = emptyList(),
                 isComplete = false,
                 showClosingDua = false
             )
         }
 
-        val clamped = count.coerceAtMost(item.totalTarget)
-        val isComplete = clamped >= item.totalTarget
-        val segments = if (item.totalTarget == 100) {
-            listOf(
-                (clamped / 33f).coerceIn(0f, 1f),
-                ((clamped - 33) / 33f).coerceIn(0f, 1f),
-                ((clamped - 66) / 34f).coerceIn(0f, 1f)
-            )
-        } else {
-            val segLen = item.totalTarget / 3f
-            listOf(
-                (clamped / segLen).coerceIn(0f, 1f),
-                ((clamped - segLen) / segLen).coerceIn(0f, 1f),
-                ((clamped - segLen * 2f) / (item.totalTarget - segLen * 2f)).coerceIn(0f, 1f)
-            )
-        }
+        val clamped = count.coerceAtMost(effectiveTarget)
+        val isComplete = clamped >= effectiveTarget
+        // Continuous single progress bar for ALL non-33-partition dhikrs (33, 99, 100, 1000, etc.)
         return TasbihDisplayState(
             activeArabic = phase.arabic,
-            activeTransliteration = phase.transliteration,
+            activeTransliteration = displayTitle,
             activeMeaning = phase.localizedMeaning(language),
             displayCount = clamped,
-            displayTarget = item.totalTarget,
+            displayTarget = effectiveTarget,
             phaseIndex = 0,
-            segmentFractions = segments,
+            segmentFractions = listOf((clamped.toFloat() / effectiveTarget.toFloat()).coerceIn(0f, 1f)),
             isComplete = isComplete,
-            showClosingDua = false
+            showClosingDua = item.isAfterPrayerRitual && isComplete
         )
     }
 
     /**
-     * Returns true when the given position is the pointed minaret imame (start 0 or full target completion).
+     * Exact strand slot topology where NEITHER the pointed starter/end imame NOR the flat disk
+     * partitions count toward the dhikr total:
+     * - slot 0: pointed starter IMAME (beginning of dhikr only)
+     * - every 33 counting beads: 33 BEAD slots followed by 1 DISK_DIVIDER slot (block of 34 slots)
+     *   - e.g. target 33 -> slots 1..33 BEAD, slot 34 IMAME (0 dividers)
+     *   - e.g. target 99 -> dividers at 34, 68; end IMAME at 102
+     *   - e.g. target 100 -> dividers at 34, 68, 102; bead #100 at 103; end IMAME at 104
+     *   - e.g. target 0 (No limit) -> dividers at 34, 68, 102, ...; no end IMAME
      */
+    fun endImameSlot(totalTarget: Int): Int? {
+        if (totalTarget <= 0) return null
+        val numDividers = (totalTarget - 1) / 33
+        return totalTarget + numDividers + 1
+    }
+
+    fun maxStrandSlot(totalTarget: Int): Int =
+        endImameSlot(totalTarget) ?: Int.MAX_VALUE
+
+    fun pieceAtSlot(slot: Int, totalTarget: Int): StrandPiece {
+        if (slot <= 0) return StrandPiece.IMAME
+        val endSlot = endImameSlot(totalTarget)
+        if (endSlot != null && slot == endSlot) return StrandPiece.IMAME
+        if (endSlot != null && slot > endSlot) return StrandPiece.BEAD
+        return if (slot % 34 == 0) StrandPiece.DISK_DIVIDER else StrandPiece.BEAD
+    }
+
+    /**
+     * Exact number of counting BEADs crossed when the last piece sitting on the lower stack is [slot].
+     * Moving a DISK_DIVIDER or the start/end IMAME leaves the returned count unchanged!
+     */
+    fun countForSlot(slot: Int, totalTarget: Int): Int {
+        if (slot <= 0) return 0
+        val endSlot = endImameSlot(totalTarget)
+        if (endSlot != null && slot >= endSlot) return totalTarget
+        val dividersPassed = slot / 34
+        val beads = slot - dividersPassed
+        return if (totalTarget > 0) beads.coerceIn(0, totalTarget) else beads.coerceAtLeast(0)
+    }
+
+    /**
+     * Maps a saved counting-bead count back to its exact strand slot index (the slot of that bead,
+     * or 0 for the starting imame).
+     */
+    fun countingBeadsToSlot(count: Int, totalTarget: Int): Int {
+        val clamped = if (totalTarget > 0) count.coerceIn(0, totalTarget) else count.coerceAtLeast(0)
+        if (clamped <= 0) return 0
+        return clamped + (clamped - 1) / 33
+    }
+
     fun isImameCount(count: Int, totalTarget: Int): Boolean {
         if (count <= 0) return true
         return totalTarget > 0 && count >= totalTarget
     }
 
-    /**
-     * Returns true when the given position is a flat disk partition bead separating every 33 beads
-     * (33, 66, etc., whenever it is not the final completion imame).
-     */
     fun isDiskDividerCount(count: Int, totalTarget: Int): Boolean {
         if (count <= 0) return false
         if (totalTarget > 0 && count >= totalTarget) return false
         return count % 33 == 0
     }
 
-    /**
-     * Returns true if the given count sits on any bead cycle marker (disk divider every 33 OR imame).
-     */
     fun isMarkerCount(count: Int, totalTarget: Int): Boolean =
         isImameCount(count, totalTarget) || isDiskDividerCount(count, totalTarget)
 
-    fun pieceForSlot(slot: Int, totalTarget: Int): StrandPiece = when {
-        isImameCount(slot, totalTarget) -> StrandPiece.IMAME
-        isDiskDividerCount(slot, totalTarget) -> StrandPiece.DISK_DIVIDER
-        else -> StrandPiece.BEAD
-    }
+    fun pieceForSlot(slot: Int, totalTarget: Int): StrandPiece =
+        pieceAtSlot(slot, totalTarget)
 
     /**
-     * Lower (pulled) stack ordered TOP -> DOWN starting directly beneath the exposed cord gap.
+     * Lower (pulled) stack ordered TOP -> DOWN starting at [strandPos].
+     * Stops naturally at slot 0 (pointed starter IMAME appears ONLY at the very start of the dhikr).
      */
-    fun lowerStackTopToDown(count: Int, totalTarget: Int, maxVisible: Int = 5): List<StrandPiece> {
+    fun lowerStackBySlot(strandPos: Int, totalTarget: Int, maxVisible: Int = 7): List<StrandPiece> {
         val result = mutableListOf<StrandPiece>()
-        val c = count.coerceAtLeast(0)
-        if (c == 0) {
-            result.add(StrandPiece.IMAME)
-            repeat((maxVisible - 1).coerceAtLeast(0)) { result.add(StrandPiece.BEAD) }
-            return result
-        }
-        var current = c
-        while (result.size < maxVisible && current >= 1) {
-            result.add(pieceForSlot(current, totalTarget))
-            current -= 1
-        }
-        if (result.size < maxVisible && current == 0) {
-            result.add(StrandPiece.IMAME)
-        }
-        while (result.size < maxVisible) {
-            result.add(StrandPiece.BEAD)
+        var s = strandPos.coerceAtLeast(0)
+        val endSlot = endImameSlot(totalTarget)
+        if (endSlot != null && s > endSlot) s = endSlot
+        while (result.size < maxVisible && s >= 0) {
+            result.add(pieceAtSlot(s, totalTarget))
+            s -= 1
         }
         return result
     }
 
     /**
-     * Upper (waiting) stack ordered BOTTOM -> UP starting directly above the exposed cord gap.
-     * Places a flat disk divider bead every 33 beads (33, 66, ...) and the pointed imame at completion!
+     * Upper (waiting) stack ordered BOTTOM -> UP starting directly above the exposed cord gap ([strandPos] + 1).
+     * Stops naturally at [endImameSlot] (pointed end IMAME appears ONLY at the very end of the dhikr).
      */
-    fun upperStackBottomToUp(count: Int, totalTarget: Int, maxVisible: Int = 5): List<StrandPiece> {
+    fun upperStackBySlot(strandPos: Int, totalTarget: Int, maxVisible: Int = 7): List<StrandPiece> {
         val result = mutableListOf<StrandPiece>()
-        val c = count.coerceAtLeast(0)
-        var next = c + 1
+        val endSlot = endImameSlot(totalTarget)
+        var s = strandPos.coerceAtLeast(0) + 1
         while (result.size < maxVisible) {
-            if (totalTarget > 0 && next > totalTarget) {
-                result.add(StrandPiece.BEAD)
-            } else {
-                result.add(pieceForSlot(next, totalTarget))
-            }
-            next += 1
+            if (endSlot != null && s > endSlot) break
+            result.add(pieceAtSlot(s, totalTarget))
+            s += 1
         }
         return result
     }
 
-    /**
-     * Converts a continuous vertical drag accumulator (in px) into discrete bead steps crossed
-     * (+1 per bead pulled downward, -1 per bead pushed upward) and the remaining pixel offset.
-     */
+    /** Legacy count-based helpers retained for unit test compatibility. */
+    fun lowerStackTopToDown(count: Int, totalTarget: Int, maxVisible: Int = 5): List<StrandPiece> =
+        lowerStackBySlot(countingBeadsToSlot(count, totalTarget), totalTarget, maxVisible)
+
+    fun upperStackBottomToUp(count: Int, totalTarget: Int, maxVisible: Int = 5): List<StrandPiece> =
+        upperStackBySlot(countingBeadsToSlot(count, totalTarget), totalTarget, maxVisible)
+
     fun consumeScrubDelta(accumulatedPx: Float, beadPitchPx: Float): Pair<Int, Float> {
         if (beadPitchPx <= 1f) return 0 to 0f
         val steps = floor(accumulatedPx / beadPitchPx).toInt()
@@ -658,6 +678,26 @@ internal object TasbihStrandEngine {
             if (parts.size == 2) {
                 val value = parts[1].toIntOrNull()
                 if (value != null && value > 0) {
+                    map[parts[0]] = value
+                }
+            }
+        }
+        return map
+    }
+
+    fun encodeTargetsMap(targets: Map<String, Int>): String =
+        targets.entries
+            .filter { it.value >= 0 }
+            .joinToString(",") { "${it.key}:${it.value}" }
+
+    fun decodeTargetsMap(encoded: String): MutableMap<String, Int> {
+        val map = mutableMapOf<String, Int>()
+        if (encoded.isBlank()) return map
+        encoded.split(",").forEach { entry ->
+            val parts = entry.split(":")
+            if (parts.size == 2) {
+                val value = parts[1].toIntOrNull()
+                if (value != null && value >= 0) {
                     map[parts[0]] = value
                 }
             }

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -65,6 +67,7 @@ internal fun TasbihDhikrPickerSheet(
     items: List<TasbihDhikrItem>,
     selectedIndex: Int,
     countsByDhikr: Map<String, Int>,
+    targetsByDhikr: Map<String, Int>,
     accentColor: Color,
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit
@@ -101,7 +104,8 @@ internal fun TasbihDhikrPickerSheet(
                 itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                     val isSelected = index == selectedIndex
                     val saved = countsByDhikr[item.id] ?: 0
-                    val rightLabel = if (item.totalTarget > 0) "$saved / ${item.totalTarget}" else "$saved"
+                    val effectiveTarget = targetsByDhikr[item.id] ?: item.totalTarget
+                    val rightLabel = if (effectiveTarget > 0) "$saved / $effectiveTarget" else "$saved"
 
                     Row(
                         modifier = Modifier
@@ -181,6 +185,7 @@ internal fun TasbihDhikrPickerSheet(
 internal fun TasbihSettingsSheet(
     language: AppLanguage,
     selectedMaterial: TasbihMaterial,
+    selectedTarget: Int,
     soundEnabled: Boolean,
     vibrationEnabled: Boolean,
     tapToCount: Boolean,
@@ -188,6 +193,7 @@ internal fun TasbihSettingsSheet(
     leftHanded: Boolean,
     keepScreenOn: Boolean,
     onSelectMaterial: (TasbihMaterial) -> Unit,
+    onSelectTarget: (Int) -> Unit,
     onToggleSound: (Boolean) -> Unit,
     onToggleVibration: (Boolean) -> Unit,
     onToggleTapToCount: (Boolean) -> Unit,
@@ -196,6 +202,7 @@ internal fun TasbihSettingsSheet(
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val accent = selectedMaterial.accentColor
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -233,6 +240,7 @@ internal fun TasbihSettingsSheet(
                         material = material,
                         label = material.label(language),
                         selected = material == selectedMaterial,
+                        accentColor = material.accentColor,
                         onClick = { onSelectMaterial(material) },
                         modifier = Modifier
                             .weight(1f)
@@ -243,6 +251,75 @@ internal fun TasbihSettingsSheet(
 
             Spacer(modifier = Modifier.height(22.dp))
 
+            // Repetition target selector matching the reference screenshots (33, 99, 100, 1000, No limit)
+            Text(
+                text = when (language) {
+                    AppLanguage.AMHARIC -> "ዒላማ"
+                    AppLanguage.OROMIC -> "Galma"
+                    AppLanguage.ARABIC -> "الهدف"
+                    AppLanguage.ENGLISH -> "Target"
+                },
+                fontFamily = PlusJakartaSansFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                color = SheetLabelMuted,
+                modifier = Modifier.padding(bottom = 10.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TasbihStrandEngine.TARGET_OPTIONS.forEach { option ->
+                    val isSelected = selectedTarget == option
+                    val label = if (option == 0) {
+                        when (language) {
+                            AppLanguage.AMHARIC -> "ያለ ገደብ"
+                            AppLanguage.OROMIC -> "Daangaa malee"
+                            AppLanguage.ARABIC -> "بلا حد"
+                            AppLanguage.ENGLISH -> "No limit"
+                        }
+                    } else {
+                        option.toString()
+                    }
+                    val pillShape = RoundedCornerShape(24.dp)
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(pillShape)
+                            .clickable { onSelectTarget(option) }
+                            .testTag("tasbih_target_$option"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(pillShape)
+                                .background(if (isSelected) accent else SheetCardBg)
+                                .padding(
+                                    horizontal = if (option == 0) 14.dp else 13.dp,
+                                    vertical = 10.dp
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = PlusJakartaSansFontFamily,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 13.5.sp,
+                                color = if (isSelected) Color(0xFF0E0E0E) else Color(0xFFC2BFB9),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             SettingsToggleRow(
                 title = when (language) {
                     AppLanguage.AMHARIC -> "ድምፅ"
@@ -252,6 +329,7 @@ internal fun TasbihSettingsSheet(
                 },
                 subtitle = null,
                 checked = soundEnabled,
+                accentColor = accent,
                 onCheckedChange = onToggleSound,
                 testTag = "tasbih_setting_sound"
             )
@@ -264,6 +342,7 @@ internal fun TasbihSettingsSheet(
                 },
                 subtitle = null,
                 checked = vibrationEnabled,
+                accentColor = accent,
                 onCheckedChange = onToggleVibration,
                 testTag = "tasbih_setting_vibration"
             )
@@ -281,6 +360,7 @@ internal fun TasbihSettingsSheet(
                     AppLanguage.ENGLISH -> "A tap anywhere pulls one bead"
                 },
                 checked = tapToCount,
+                accentColor = accent,
                 onCheckedChange = onToggleTapToCount,
                 testTag = "tasbih_setting_tap"
             )
@@ -298,6 +378,7 @@ internal fun TasbihSettingsSheet(
                     AppLanguage.ENGLISH -> "The volume down key pulls one bead"
                 },
                 checked = volumeDownToCount,
+                accentColor = accent,
                 onCheckedChange = onToggleVolumeDown,
                 testTag = "tasbih_setting_volume_down"
             )
@@ -315,6 +396,7 @@ internal fun TasbihSettingsSheet(
                     AppLanguage.ENGLISH -> "Beads on the left side"
                 },
                 checked = leftHanded,
+                accentColor = accent,
                 onCheckedChange = onToggleLeftHanded,
                 testTag = "tasbih_setting_left_hand"
             )
@@ -327,6 +409,7 @@ internal fun TasbihSettingsSheet(
                 },
                 subtitle = null,
                 checked = keepScreenOn,
+                accentColor = accent,
                 onCheckedChange = onToggleKeepScreenOn,
                 testTag = "tasbih_setting_keep_screen_on"
             )
@@ -341,6 +424,7 @@ private fun MaterialPreviewCard(
     material: TasbihMaterial,
     label: String,
     selected: Boolean,
+    accentColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -355,7 +439,7 @@ private fun MaterialPreviewCard(
             .background(SheetCardBg)
             .border(
                 width = if (selected) 1.5.dp else 0.dp,
-                color = if (selected) Color(0xFFE6E3DE) else Color.Transparent,
+                color = if (selected) accentColor else Color.Transparent,
                 shape = shape
             )
             .clickable(onClick = onClick)
@@ -421,6 +505,7 @@ private fun SettingsToggleRow(
     title: String,
     subtitle: String?,
     checked: Boolean,
+    accentColor: Color,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String
 ) {
@@ -461,7 +546,7 @@ private fun SettingsToggleRow(
             onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color(0xFF0A0A0A),
-                checkedTrackColor = Color(0xFFE6E3DE),
+                checkedTrackColor = accentColor,
                 checkedBorderColor = Color.Transparent,
                 uncheckedThumbColor = Color(0xFF8A8782),
                 uncheckedTrackColor = Color(0xFF232323),

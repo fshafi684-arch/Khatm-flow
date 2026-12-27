@@ -66,7 +66,8 @@ data class TasbihSavedState(
     val keepScreenOn: Boolean = true,
     val todayTotal: Int = 0,
     val todayDateIso: String = "",
-    val countsByDhikrEncoded: String = ""
+    val countsByDhikrEncoded: String = "",
+    val targetsByDhikrEncoded: String = ""
 )
 
 class PlanPreferencesRepository(private val context: Context) {
@@ -143,6 +144,7 @@ class PlanPreferencesRepository(private val context: Context) {
         val TASBIH_TODAY_TOTAL = intPreferencesKey("tasbih_today_total")
         val TASBIH_TODAY_DATE_ISO = stringPreferencesKey("tasbih_today_date_iso")
         val TASBIH_COUNTS_BY_DHIKR = stringPreferencesKey("tasbih_counts_by_dhikr")
+        val TASBIH_TARGETS_BY_DHIKR = stringPreferencesKey("tasbih_targets_by_dhikr")
         val DISABLED_PRAYER_REMINDERS = stringPreferencesKey("disabled_prayer_reminders")
         val READING_STREAK_DATES_CSV = stringPreferencesKey("reading_streak_dates_csv")
         val READING_STREAK_LAST_CELEBRATED = stringPreferencesKey("reading_streak_last_celebrated")
@@ -363,7 +365,8 @@ class PlanPreferencesRepository(private val context: Context) {
             keepScreenOn = prefs[Keys.TASBIH_KEEP_SCREEN_ON] ?: true,
             todayTotal = (prefs[Keys.TASBIH_TODAY_TOTAL] ?: 0).coerceAtLeast(0),
             todayDateIso = prefs[Keys.TASBIH_TODAY_DATE_ISO] ?: "",
-            countsByDhikrEncoded = prefs[Keys.TASBIH_COUNTS_BY_DHIKR] ?: ""
+            countsByDhikrEncoded = prefs[Keys.TASBIH_COUNTS_BY_DHIKR] ?: "",
+            targetsByDhikrEncoded = prefs[Keys.TASBIH_TARGETS_BY_DHIKR] ?: ""
         )
     }
 
@@ -383,6 +386,7 @@ class PlanPreferencesRepository(private val context: Context) {
             prefs[Keys.TASBIH_TODAY_TOTAL] = state.todayTotal.coerceAtLeast(0)
             prefs[Keys.TASBIH_TODAY_DATE_ISO] = state.todayDateIso
             prefs[Keys.TASBIH_COUNTS_BY_DHIKR] = state.countsByDhikrEncoded
+            prefs[Keys.TASBIH_TARGETS_BY_DHIKR] = state.targetsByDhikrEncoded
         }
     }
 
