@@ -15,12 +15,14 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Mosque
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.GridView
@@ -32,9 +34,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -69,6 +68,8 @@ import com.example.domain.ReadingCoachHelper
 import com.example.model.KhatmNotificationAction
 import com.example.notifications.KhatmNotificationHelper
 import com.example.ui.AudioManagerSheet
+import com.example.ui.CurvedFloatingBottomBar
+import com.example.ui.CurvedNavItem
 import com.example.ui.DashboardScreen
 import com.example.ui.DashboardTab
 import com.example.ui.GroupAuthGateScreen
@@ -260,143 +261,74 @@ class MainActivity : ComponentActivity() {
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         if (dashboardState != null) {
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                windowInsets = WindowInsets.navigationBars
-                            ) {
-                                val todaySelected = dashboardState.selectedTab == DashboardTab.TODAY
-                                NavigationBarItem(
-                                    selected = todaySelected,
-                                    onClick = { viewModel.selectTab(DashboardTab.TODAY) },
-                                    modifier = Modifier.testTag("nav_tab_today"),
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (todaySelected) Icons.Filled.Today else Icons.Outlined.Today,
-                                            contentDescription = appStrings.tabToday
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = appStrings.tabToday,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    )
-                                )
-
-                                val roadmapSelected = dashboardState.selectedTab == DashboardTab.ROADMAP
-                                NavigationBarItem(
-                                    selected = roadmapSelected,
-                                    onClick = { viewModel.selectTab(DashboardTab.ROADMAP) },
-                                    modifier = Modifier.testTag("nav_tab_roadmap"),
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (roadmapSelected) Icons.Filled.GridView else Icons.Outlined.GridView,
-                                            contentDescription = appStrings.tabRoadmap
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = appStrings.tabRoadmapShort,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    )
-                                )
-
-                                val groupSelected = dashboardState.selectedTab == DashboardTab.GROUP
-                                NavigationBarItem(
-                                    selected = groupSelected,
-                                    onClick = { viewModel.selectTab(DashboardTab.GROUP) },
-                                    modifier = Modifier.testTag("nav_tab_group"),
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (groupSelected) Icons.Filled.Groups else Icons.Outlined.Groups,
-                                            contentDescription = appStrings.tabGroupKhatm
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = appStrings.tabGroupKhatm,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    )
-                                )
-
-                                NavigationBarItem(
-                                    selected = showQuranHub,
+                            val activeNavIndex = when {
+                                showNearbyMosques -> 5
+                                showAudioManagerSheet -> 4
+                                showQuranHub -> 3
+                                dashboardState.selectedTab == DashboardTab.GROUP -> 2
+                                dashboardState.selectedTab == DashboardTab.ROADMAP -> 1
+                                else -> 0
+                            }
+                            val navItems = listOf(
+                                CurvedNavItem(
+                                    label = appStrings.navLabelToday,
+                                    contentDescription = appStrings.tabToday,
+                                    selectedIcon = Icons.Filled.Today,
+                                    unselectedIcon = Icons.Outlined.Today,
+                                    testTag = "nav_tab_today",
+                                    onClick = { viewModel.selectTab(DashboardTab.TODAY) }
+                                ),
+                                CurvedNavItem(
+                                    label = appStrings.navLabelRoadmap,
+                                    contentDescription = appStrings.tabRoadmap,
+                                    selectedIcon = Icons.Filled.GridView,
+                                    unselectedIcon = Icons.Outlined.GridView,
+                                    testTag = "nav_tab_roadmap",
+                                    onClick = { viewModel.selectTab(DashboardTab.ROADMAP) }
+                                ),
+                                CurvedNavItem(
+                                    label = appStrings.navLabelGroup,
+                                    contentDescription = appStrings.tabGroupKhatm,
+                                    selectedIcon = Icons.Filled.Groups,
+                                    unselectedIcon = Icons.Outlined.Groups,
+                                    testTag = "nav_tab_group",
+                                    onClick = { viewModel.selectTab(DashboardTab.GROUP) }
+                                ),
+                                CurvedNavItem(
+                                    label = appStrings.navLabelQuran,
+                                    contentDescription = appStrings.openOfflineMushaf,
+                                    selectedIcon = Icons.Filled.MenuBook,
+                                    unselectedIcon = Icons.Outlined.MenuBook,
+                                    testTag = "nav_tab_mushaf",
                                     onClick = {
                                         viewModel.ensureBundledQuranLoaded()
                                         showQuranHub = true
-                                    },
-                                    alwaysShowLabel = false,
-                                    modifier = Modifier.testTag("nav_tab_mushaf"),
-                                    icon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.MenuBook,
-                                            contentDescription = appStrings.openOfflineMushaf
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    )
-                                )
-
-                                NavigationBarItem(
-                                    selected = false,
+                                    }
+                                ),
+                                CurvedNavItem(
+                                    label = appStrings.navLabelAudio,
+                                    contentDescription = appStrings.audioRecitersTitle,
+                                    selectedIcon = Icons.Filled.GraphicEq,
+                                    unselectedIcon = Icons.Outlined.GraphicEq,
+                                    testTag = "nav_tab_reciters",
                                     onClick = {
                                         viewModel.ensureBundledQuranLoaded()
                                         showAudioManagerSheet = true
-                                    },
-                                    alwaysShowLabel = false,
-                                    modifier = Modifier.testTag("nav_tab_reciters"),
-                                    icon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.GraphicEq,
-                                            contentDescription = appStrings.audioRecitersTitle
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    )
+                                    }
+                                ),
+                                CurvedNavItem(
+                                    label = appStrings.navLabelMosques,
+                                    contentDescription = appStrings.navLabelMosques,
+                                    selectedIcon = Icons.Filled.Mosque,
+                                    unselectedIcon = Icons.Outlined.Mosque,
+                                    testTag = "nav_tab_mosques",
+                                    onClick = { showNearbyMosques = true }
                                 )
-
-                                NavigationBarItem(
-                                    selected = showNearbyMosques,
-                                    onClick = { showNearbyMosques = true },
-                                    alwaysShowLabel = false,
-                                    modifier = Modifier.testTag("nav_tab_mosques"),
-                                    icon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Mosque,
-                                            contentDescription = "Nearby Mosques"
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer
-                                    )
-                                )
-                            }
+                            )
+                            CurvedFloatingBottomBar(
+                                items = navItems,
+                                selectedIndex = activeNavIndex
+                            )
                         }
                     }
                 ) { innerPadding ->

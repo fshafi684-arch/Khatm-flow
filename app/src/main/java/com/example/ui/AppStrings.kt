@@ -451,6 +451,54 @@ data class KhatmFlowStrings(
             "اليوم" -> "حجم خط الترجمة"
             else -> "Translation Font Size"
         }
+
+    val navLabelToday: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ዛሬ"
+            "Har'a" -> "Har'a"
+            "اليوم" -> "اليوم"
+            else -> "Today"
+        }
+
+    val navLabelRoadmap: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ጁዝ"
+            "Har'a" -> "Juz"
+            "اليوم" -> "الأجزاء"
+            else -> "Juz"
+        }
+
+    val navLabelGroup: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ጋራ"
+            "Har'a" -> "Garee"
+            "اليوم" -> "جماعة"
+            else -> "Group"
+        }
+
+    val navLabelQuran: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ቁርአን"
+            "Har'a" -> "Qur'aana"
+            "اليوم" -> "القرآن"
+            else -> "Quran"
+        }
+
+    val navLabelAudio: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "ድምፅ"
+            "Har'a" -> "Sagalee"
+            "اليوم" -> "الصوت"
+            else -> "Audio"
+        }
+
+    val navLabelMosques: String
+        get() = when (tabToday) {
+            "ዛሬ" -> "መስጂድ"
+            "Har'a" -> "Masjiida"
+            "اليوم" -> "المساجد"
+            else -> "Mosques"
+        }
 }
 
 val EnglishStrings = KhatmFlowStrings(
