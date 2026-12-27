@@ -14,45 +14,61 @@ import kotlin.math.floor
 enum class TasbihMaterial(
     val code: String,
     val beadDrawableRes: Int,
+    val dividerDrawableRes: Int,
     val imameDrawableRes: Int,
     val cordDrawableRes: Int,
     val clickSoundRes: Int,
+    val dividerSoundRes: Int,
+    val reverseSoundRes: Int,
     val accentColor: Color,
     val glowColor: Color,
     val beadHeightToWidth: Float,
+    val dividerHeightToWidth: Float,
     val imameHeightToWidth: Float
 ) {
     KUKA_WOOD(
         code = "kuka_wood",
         beadDrawableRes = R.drawable.tasbih_kuka_bead,
+        dividerDrawableRes = R.drawable.tasbih_kuka_divider,
         imameDrawableRes = R.drawable.tasbih_kuka_imame,
         cordDrawableRes = R.drawable.tasbih_kuka_cord,
         clickSoundRes = R.raw.tasbih_kuka_click,
+        dividerSoundRes = R.raw.tasbih_kuka_divider,
+        reverseSoundRes = R.raw.tasbih_kuka_reverse,
         accentColor = Color(0xFFE0A96D),
         glowColor = Color(0xFF1A120A),
         beadHeightToWidth = 162f / 175f,
+        dividerHeightToWidth = 72f / 230f,
         imameHeightToWidth = 418f / 179f
     ),
     AMBER(
         code = "amber",
         beadDrawableRes = R.drawable.tasbih_amber_bead,
+        dividerDrawableRes = R.drawable.tasbih_amber_divider,
         imameDrawableRes = R.drawable.tasbih_amber_imame,
         cordDrawableRes = R.drawable.tasbih_amber_cord,
         clickSoundRes = R.raw.tasbih_amber_click,
+        dividerSoundRes = R.raw.tasbih_amber_divider,
+        reverseSoundRes = R.raw.tasbih_amber_reverse,
         accentColor = Color(0xFFE89E36),
         glowColor = Color(0xFF1E1407),
         beadHeightToWidth = 217f / 161f,
+        dividerHeightToWidth = 90f / 234f,
         imameHeightToWidth = 418f / 179f
     ),
     OLTU_STONE(
         code = "oltu_stone",
         beadDrawableRes = R.drawable.tasbih_oltu_bead,
+        dividerDrawableRes = R.drawable.tasbih_oltu_divider,
         imameDrawableRes = R.drawable.tasbih_oltu_imame,
         cordDrawableRes = R.drawable.tasbih_oltu_cord,
         clickSoundRes = R.raw.tasbih_oltu_click,
+        dividerSoundRes = R.raw.tasbih_oltu_divider,
+        reverseSoundRes = R.raw.tasbih_oltu_click,
         accentColor = Color(0xFFE4E4E4),
         glowColor = Color(0xFF17181A),
         beadHeightToWidth = 162f / 175f,
+        dividerHeightToWidth = 90f / 232f,
         imameHeightToWidth = 418f / 179f
     );
 
@@ -85,6 +101,7 @@ enum class TasbihMaterial(
 
 enum class StrandPiece {
     BEAD,
+    DISK_DIVIDER,
     IMAME
 }
 
@@ -520,12 +537,33 @@ internal object TasbihStrandEngine {
     }
 
     /**
-     * Returns true if the given count sits on a bead cycle marker (imame lands below the gap).
+     * Returns true when the given position is the pointed minaret imame (start 0 or full target completion).
      */
-    fun isMarkerCount(count: Int, totalTarget: Int): Boolean {
+    fun isImameCount(count: Int, totalTarget: Int): Boolean {
         if (count <= 0) return true
-        if (totalTarget > 0 && count >= totalTarget) return true
+        return totalTarget > 0 && count >= totalTarget
+    }
+
+    /**
+     * Returns true when the given position is a flat disk partition bead separating every 33 beads
+     * (33, 66, etc., whenever it is not the final completion imame).
+     */
+    fun isDiskDividerCount(count: Int, totalTarget: Int): Boolean {
+        if (count <= 0) return false
+        if (totalTarget > 0 && count >= totalTarget) return false
         return count % 33 == 0
+    }
+
+    /**
+     * Returns true if the given count sits on any bead cycle marker (disk divider every 33 OR imame).
+     */
+    fun isMarkerCount(count: Int, totalTarget: Int): Boolean =
+        isImameCount(count, totalTarget) || isDiskDividerCount(count, totalTarget)
+
+    fun pieceForSlot(slot: Int, totalTarget: Int): StrandPiece = when {
+        isImameCount(slot, totalTarget) -> StrandPiece.IMAME
+        isDiskDividerCount(slot, totalTarget) -> StrandPiece.DISK_DIVIDER
+        else -> StrandPiece.BEAD
     }
 
     /**
@@ -541,11 +579,7 @@ internal object TasbihStrandEngine {
         }
         var current = c
         while (result.size < maxVisible && current >= 1) {
-            if (isMarkerCount(current, totalTarget) && current > 0) {
-                result.add(StrandPiece.IMAME)
-            } else {
-                result.add(StrandPiece.BEAD)
-            }
+            result.add(pieceForSlot(current, totalTarget))
             current -= 1
         }
         if (result.size < maxVisible && current == 0) {
@@ -559,20 +593,17 @@ internal object TasbihStrandEngine {
 
     /**
      * Upper (waiting) stack ordered BOTTOM -> UP starting directly above the exposed cord gap.
-     * Shows the pointed minaret imame descending right behind the final bead of every 33-cycle!
+     * Places a flat disk divider bead every 33 beads (33, 66, ...) and the pointed imame at completion!
      */
     fun upperStackBottomToUp(count: Int, totalTarget: Int, maxVisible: Int = 5): List<StrandPiece> {
         val result = mutableListOf<StrandPiece>()
         val c = count.coerceAtLeast(0)
         var next = c + 1
         while (result.size < maxVisible) {
-            val isNextMarker = isMarkerCount(next, totalTarget)
             if (totalTarget > 0 && next > totalTarget) {
                 result.add(StrandPiece.BEAD)
-            } else if (isNextMarker && next != c) {
-                result.add(StrandPiece.IMAME)
             } else {
-                result.add(StrandPiece.BEAD)
+                result.add(pieceForSlot(next, totalTarget))
             }
             next += 1
         }

@@ -1526,6 +1526,16 @@ class PacingCalculatorTest {
         val lower99 = com.example.ui.TasbihStrandEngine.lowerStackTopToDown(99, 99)
         assertEquals(com.example.ui.StrandPiece.IMAME, lower99.first())
 
+        // Flat disk partition bead every 33 beads (33, 66) for 99, 100, and Free count (0)
+        assertEquals(com.example.ui.StrandPiece.DISK_DIVIDER, com.example.ui.TasbihStrandEngine.upperStackBottomToUp(32, 99).first())
+        assertEquals(com.example.ui.StrandPiece.DISK_DIVIDER, com.example.ui.TasbihStrandEngine.lowerStackTopToDown(33, 99).first())
+        assertEquals(com.example.ui.StrandPiece.DISK_DIVIDER, com.example.ui.TasbihStrandEngine.lowerStackTopToDown(34, 99)[1])
+        assertEquals(com.example.ui.StrandPiece.DISK_DIVIDER, com.example.ui.TasbihStrandEngine.upperStackBottomToUp(65, 99).first())
+        assertEquals(com.example.ui.StrandPiece.DISK_DIVIDER, com.example.ui.TasbihStrandEngine.lowerStackTopToDown(66, 99).first())
+        assertEquals(com.example.ui.StrandPiece.DISK_DIVIDER, com.example.ui.TasbihStrandEngine.lowerStackTopToDown(33, 100).first())
+        assertEquals(com.example.ui.StrandPiece.IMAME, com.example.ui.TasbihStrandEngine.lowerStackTopToDown(100, 100).first())
+        assertEquals(com.example.ui.StrandPiece.DISK_DIVIDER, com.example.ui.TasbihStrandEngine.lowerStackTopToDown(99, 0).first())
+
         // Continuous scrubbing math (both pulling down +N and pushing up -N)
         val (downSteps, downRem) = com.example.ui.TasbihStrandEngine.consumeScrubDelta(250f, 100f)
         assertEquals(2, downSteps)

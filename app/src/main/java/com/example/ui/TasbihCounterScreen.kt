@@ -12,7 +12,9 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -65,22 +68,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -93,6 +99,7 @@ import com.example.domain.DateHelper
 import com.example.model.AppLanguage
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -177,11 +184,15 @@ fun TasbihCounterScreen(
         runCatching { focusRequester.requestFocus() }
     }
 
-    // Zero-latency SoundPool preloading all 3 crisp material bead clicks + completion double-clack
+    // Zero-latency SoundPool preloading ALL real video audio samples:
+    // - Per-material single bead clicks (Kuka wood, Amber, Oltu stone)
+    // - Per-material 33-bead disk divider double-clicks
+    // - Per-material softer reverse push-up clicks
+    // - Completion imame double-click & cascading reset/restoration rattle
     val soundPool = remember {
         runCatching {
             SoundPool.Builder()
-                .setMaxStreams(6)
+                .setMaxStreams(8)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
@@ -191,22 +202,43 @@ fun TasbihCounterScreen(
                 .build()
         }.getOrNull()
     }
-    val soundIds = remember(soundPool) {
-        if (soundPool == null) {
-            emptyMap()
-        } else {
-            runCatching {
-                mapOf(
-                    TasbihMaterial.KUKA_WOOD to soundPool.load(context, R.raw.tasbih_kuka_click, 1),
-                    TasbihMaterial.AMBER to soundPool.load(context, R.raw.tasbih_amber_click, 1),
-                    TasbihMaterial.OLTU_STONE to soundPool.load(context, R.raw.tasbih_oltu_click, 1)
-                )
-            }.getOrDefault(emptyMap())
-        }
+    val clickSoundIds = remember(soundPool) {
+        if (soundPool == null) emptyMap()
+        else runCatching {
+            mapOf(
+                TasbihMaterial.KUKA_WOOD to soundPool.load(context, R.raw.tasbih_kuka_click, 1),
+                TasbihMaterial.AMBER to soundPool.load(context, R.raw.tasbih_amber_click, 1),
+                TasbihMaterial.OLTU_STONE to soundPool.load(context, R.raw.tasbih_oltu_click, 1)
+            )
+        }.getOrDefault(emptyMap())
+    }
+    val dividerSoundIds = remember(soundPool) {
+        if (soundPool == null) emptyMap()
+        else runCatching {
+            mapOf(
+                TasbihMaterial.KUKA_WOOD to soundPool.load(context, R.raw.tasbih_kuka_divider, 1),
+                TasbihMaterial.AMBER to soundPool.load(context, R.raw.tasbih_amber_divider, 1),
+                TasbihMaterial.OLTU_STONE to soundPool.load(context, R.raw.tasbih_oltu_divider, 1)
+            )
+        }.getOrDefault(emptyMap())
+    }
+    val reverseSoundIds = remember(soundPool) {
+        if (soundPool == null) emptyMap()
+        else runCatching {
+            mapOf(
+                TasbihMaterial.KUKA_WOOD to soundPool.load(context, R.raw.tasbih_kuka_reverse, 1),
+                TasbihMaterial.AMBER to soundPool.load(context, R.raw.tasbih_amber_reverse, 1),
+                TasbihMaterial.OLTU_STONE to soundPool.load(context, R.raw.tasbih_oltu_click, 1)
+            )
+        }.getOrDefault(emptyMap())
     }
     val imameCompleteSoundId = remember(soundPool) {
         if (soundPool == null) 0
         else runCatching { soundPool.load(context, R.raw.tasbih_imame_complete, 1) }.getOrDefault(0)
+    }
+    val resetRestoreSoundId = remember(soundPool) {
+        if (soundPool == null) 0
+        else runCatching { soundPool.load(context, R.raw.tasbih_reset_restore, 1) }.getOrDefault(0)
     }
     DisposableEffect(soundPool) {
         onDispose {
@@ -247,51 +279,107 @@ fun TasbihCounterScreen(
         )
     }
 
-    fun playBeadFeedback(isMilestone: Boolean, reversePitch: Boolean = false) {
-        if (soundEnabled && soundPool != null) {
-            val baseId = if (isMilestone && !reversePitch) {
-                imameCompleteSoundId
-            } else {
-                soundIds[material] ?: 0
-            }
-            if (baseId != 0) {
-                val jitter = (Random.nextFloat() - 0.5f) * 0.06f
-                val rate = (if (reversePitch) 0.90f else 1.0f) + jitter
-                val vol = if (isMilestone) 0.95f else if (reversePitch) 0.55f else 0.85f
-                runCatching {
-                    soundPool.play(baseId, vol, vol, 1, 0, rate.coerceIn(0.8f, 1.2f))
+    fun vibrateTick(isHeavy: Boolean) {
+        if (!vibrationEnabled || vibrator == null) return
+        runCatching {
+            if (vibrator.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val effect = if (isHeavy) {
+                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+                    } else {
+                        VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                    }
+                    vibrator.vibrate(effect)
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator.vibrate(if (isHeavy) 28L else 11L)
                 }
             }
         }
+    }
+
+    fun playSound(soundId: Int, volume: Float, rate: Float) {
+        if (!soundEnabled || soundPool == null || soundId == 0) return
+        runCatching {
+            soundPool.play(soundId, volume, volume, 1, 0, rate.coerceIn(0.80f, 1.20f))
+        }
+    }
+
+    fun playBeadFeedback(
+        isDivider: Boolean,
+        isImameComplete: Boolean,
+        reversePitch: Boolean = false
+    ) {
+        val jitter = (Random.nextFloat() - 0.5f) * 0.05f
+        when {
+            isImameComplete && !reversePitch -> {
+                playSound(imameCompleteSoundId, 0.96f, 1.0f + jitter)
+                vibrateTick(isHeavy = true)
+            }
+            isDivider && !reversePitch -> {
+                val id = dividerSoundIds[material] ?: 0
+                playSound(id, 0.94f, 1.0f + jitter)
+                vibrateTick(isHeavy = true)
+            }
+            reversePitch -> {
+                val id = reverseSoundIds[material] ?: 0
+                val baseRate = if (material == TasbihMaterial.OLTU_STONE) 0.89f else 0.98f
+                val vol = if (material == TasbihMaterial.OLTU_STONE) 0.62f else 0.78f
+                playSound(id, vol, baseRate + jitter)
+                vibrateTick(isHeavy = false)
+            }
+            else -> {
+                val id = clickSoundIds[material] ?: 0
+                playSound(id, 0.90f, 1.0f + jitter)
+                vibrateTick(isHeavy = false)
+            }
+        }
+    }
+
+    fun playResetRestoreSound() {
+        playSound(resetRestoreSoundId, 0.95f, 1.0f)
         if (vibrationEnabled && vibrator != null) {
             runCatching {
                 if (vibrator.hasVibrator()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val effect = if (isMilestone) {
-                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
-                        } else {
-                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-                        }
-                        vibrator.vibrate(effect)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        vibrator.vibrate(
+                            VibrationEffect.createWaveform(
+                                longArrayOf(0L, 18L, 45L, 16L, 42L, 20L, 50L, 28L),
+                                -1
+                            )
+                        )
                     } else {
                         @Suppress("DEPRECATION")
-                        vibrator.vibrate(if (isMilestone) 28L else 11L)
+                        vibrator.vibrate(45L)
                     }
                 }
             }
         }
     }
 
-    // Smooth continuous pixel-locked offset shared by scrubbing and tap pull animation
-    val strandOffsetPx = remember { Animatable(0f) }
-    var canvasHeightPx by remember { mutableFloatStateOf(1400f) }
+    // -----------------------------------------------------------------------------------------
+    // REALISTIC SINGLE-BEAD PHYSICS STATE (upper and lower stacks stay calm & still;
+    // ONLY the grabbed bead detaches and slides along the twisted cord under your finger!)
+    // -----------------------------------------------------------------------------------------
     var canvasWidthPx by remember { mutableFloatStateOf(720f) }
-    val beadPitchPx = remember(canvasWidthPx, material) {
-        val bw = (canvasWidthPx * if (material == TasbihMaterial.AMBER) 0.215f else 0.232f).coerceAtLeast(40f)
-        bw * material.beadHeightToWidth * 1.025f
-    }
+    var canvasHeightPx by remember { mutableFloatStateOf(1465f) }
 
-    fun applyDelta(steps: Int, animateTap: Boolean) {
+    // +1 = single bead detached from UPPER stack, moving DOWN toward lower stack (+1 count)
+    // -1 = single bead detached from LOWER stack, moving UP toward upper stack (-1 count)
+    //  0 = idle (all beads resting cleanly against their respective stacks)
+    var activeDragDir by remember { mutableIntStateOf(0) }
+    val activeProgress = remember { Animatable(0f) } // 0f = resting edge, 1f = hit opposite stack
+
+    // Subtle physical collision recoil on the receiving stack + gentle settle slide on source stack
+    val lowerImpactPx = remember { Animatable(0f) }
+    val upperImpactPx = remember { Animatable(0f) }
+    val lowerSettlePx = remember { Animatable(0f) }
+    val upperSettlePx = remember { Animatable(0f) }
+    val resetCascadePx = remember { Animatable(0f) }
+
+    var activeTapJob by remember { mutableStateOf<Job?>(null) }
+
+    fun commitCountDelta(steps: Int) {
         if (steps == 0) return
         val item = TasbihDhikrCatalog.byIndex(selectedIndex)
         val prev = countsByDhikr[item.id] ?: 0
@@ -310,36 +398,87 @@ fun TasbihCounterScreen(
             todayTotal = (todayTotal + applied).coerceAtLeast(0)
         }
 
-        val hitMilestone = applied > 0 && TasbihStrandEngine.isMarkerCount(next, item.totalTarget)
-        playBeadFeedback(isMilestone = hitMilestone, reversePitch = applied < 0)
+        val hitImameComplete = applied > 0 && item.totalTarget > 0 && next >= item.totalTarget
+        val hitDivider = applied > 0 && TasbihStrandEngine.isDiskDividerCount(next, item.totalTarget)
+        playBeadFeedback(
+            isDivider = hitDivider,
+            isImameComplete = hitImameComplete,
+            reversePitch = applied < 0
+        )
         persist()
+    }
 
-        if (animateTap) {
-            scope.launch {
-                val startOffset = if (applied > 0) -beadPitchPx * 0.92f else beadPitchPx * 0.92f
-                strandOffsetPx.snapTo(startOffset)
-                strandOffsetPx.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f)
-                )
+    fun triggerStackImpact(toLower: Boolean) {
+        scope.launch {
+            if (toLower) {
+                lowerImpactPx.snapTo(9f)
+                lowerImpactPx.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 780f))
+            } else {
+                upperImpactPx.snapTo(-9f)
+                upperImpactPx.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 780f))
             }
         }
     }
 
-    val latestApplyDelta by rememberUpdatedState<(Int, Boolean) -> Unit> { steps, animate ->
-        applyDelta(steps, animate)
+    fun triggerSourceSettle(fromUpper: Boolean) {
+        scope.launch {
+            if (fromUpper) {
+                upperSettlePx.snapTo(-28f)
+                upperSettlePx.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 520f))
+            } else {
+                lowerSettlePx.snapTo(28f)
+                lowerSettlePx.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 520f))
+            }
+        }
     }
+
+    fun launchSingleBeadTap() {
+        val item = TasbihDhikrCatalog.byIndex(selectedIndex)
+        val prev = countsByDhikr[item.id] ?: 0
+        val maxVal = if (item.totalTarget > 0) item.totalTarget else Int.MAX_VALUE
+        if (prev >= maxVal) return
+
+        // If a previous tap bead is still mid-flight, finish it immediately so rapid tapping never drops counts
+        if (activeTapJob?.isActive == true) {
+            activeTapJob?.cancel()
+            activeDragDir = 0
+            commitCountDelta(1)
+            triggerStackImpact(toLower = true)
+            triggerSourceSettle(fromUpper = true)
+        }
+
+        val currentNow = countsByDhikr[item.id] ?: 0
+        if (currentNow >= maxVal) return
+
+        activeTapJob = scope.launch {
+            activeDragDir = 1
+            activeProgress.snapTo(0f)
+            activeProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 128, easing = FastOutLinearInEasing)
+            )
+            activeDragDir = 0
+            activeProgress.snapTo(0f)
+            commitCountDelta(1)
+            triggerStackImpact(toLower = true)
+            triggerSourceSettle(fromUpper = true)
+        }
+    }
+
+    val latestCommitDelta by rememberUpdatedState<(Int) -> Unit> { steps ->
+        commitCountDelta(steps)
+    }
+    val latestLaunchTap by rememberUpdatedState { launchSingleBeadTap() }
     val latestTapToCount by rememberUpdatedState(tapToCount)
     val latestLeftHanded by rememberUpdatedState(leftHanded)
-    val latestBeadPitch by rememberUpdatedState(beadPitchPx)
-
-    // Loaded bitmaps for active photorealistic material
-    val beadBitmap = ImageBitmap.imageResource(material.beadDrawableRes)
-    val imameBitmap = ImageBitmap.imageResource(material.imameDrawableRes)
-    val cordBitmap = ImageBitmap.imageResource(material.cordDrawableRes)
-
     val latestRawCount by rememberUpdatedState(currentRawCount)
     val latestTarget by rememberUpdatedState(activeItem.totalTarget)
+
+    // Loaded photorealistic sprites for the selected material (including 33-bead disk divider!)
+    val beadBitmap = ImageBitmap.imageResource(material.beadDrawableRes)
+    val dividerBitmap = ImageBitmap.imageResource(material.dividerDrawableRes)
+    val imameBitmap = ImageBitmap.imageResource(material.imameDrawableRes)
+    val cordBitmap = ImageBitmap.imageResource(material.cordDrawableRes)
 
     Box(
         modifier = Modifier
@@ -352,7 +491,7 @@ fun TasbihCounterScreen(
                     event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
                     event.type == KeyEventType.KeyDown
                 ) {
-                    latestApplyDelta(1, true)
+                    latestLaunchTap()
                     true
                 } else {
                     false
@@ -363,50 +502,133 @@ fun TasbihCounterScreen(
                 canvasHeightPx = size.height.toFloat().coerceAtLeast(1f)
             }
             .pointerInput(Unit) {
-                var accum = 0f
+                var dragDir = 0 // +1 moving bead down from upper stack, -1 moving bead up from lower stack
+                var dragOffsetPx = 0f
+                val velocityTracker = VelocityTracker()
+
                 detectVerticalDragGestures(
                     onDragStart = {
-                        accum = strandOffsetPx.value
+                        activeTapJob?.cancel()
+                        dragDir = 0
+                        dragOffsetPx = 0f
+                        velocityTracker.resetTracking()
+                        scope.launch { activeProgress.snapTo(0f) }
                     },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        accum += dragAmount
-                        val pitch = latestBeadPitch.coerceAtLeast(40f)
-                        val maxVal = if (latestTarget > 0) latestTarget else Int.MAX_VALUE
-                        val currentCount = latestRawCount
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
 
-                        val (rawSteps, rem) = TasbihStrandEngine.consumeScrubDelta(accum, pitch)
-                        if (rawSteps != 0) {
-                            val clampedTarget = (currentCount + rawSteps).coerceIn(0, maxVal)
-                            val applied = clampedTarget - currentCount
-                            if (applied != 0) {
-                                latestApplyDelta(applied, false)
-                                accum = rem
-                            } else {
-                                // Rubber-band resistance at boundary (0 or complete)
-                                accum = (accum * 0.35f).coerceIn(-pitch * 0.28f, pitch * 0.28f)
+                        val h = canvasHeightPx.coerceAtLeast(300f)
+                        val gapHeight = h * 0.228f
+                        val travelDist = (gapHeight * 0.62f).coerceAtLeast(80f)
+                        val count = latestRawCount
+                        val maxVal = if (latestTarget > 0) latestTarget else Int.MAX_VALUE
+
+                        // Choose which single bead is grabbed as soon as thumb starts moving
+                        if (dragDir == 0 && abs(dragAmount) > 1.5f) {
+                            if (dragAmount > 0f && count < maxVal) {
+                                dragDir = 1
+                                activeDragDir = 1
+                            } else if (dragAmount < 0f && count > 0) {
+                                dragDir = -1
+                                activeDragDir = -1
                             }
                         }
-                        scope.launch {
-                            strandOffsetPx.snapTo(accum.coerceIn(-pitch * 0.98f, pitch * 0.98f))
+
+                        if (dragDir == 1) {
+                            dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
+                            val prog = (dragOffsetPx / travelDist).coerceIn(0f, 1.0f)
+                            scope.launch { activeProgress.snapTo(prog) }
+
+                            // Bead collided with lower stack -> click & dock, then catch next waiting bead!
+                            if (dragOffsetPx >= travelDist) {
+                                latestCommitDelta(1)
+                                triggerStackImpact(toLower = true)
+                                triggerSourceSettle(fromUpper = true)
+                                dragOffsetPx -= travelDist
+                                if (latestRawCount >= maxVal) {
+                                    dragDir = 0
+                                    activeDragDir = 0
+                                    dragOffsetPx = 0f
+                                    scope.launch { activeProgress.snapTo(0f) }
+                                } else {
+                                    val nextProg = (dragOffsetPx / travelDist).coerceIn(0f, 0.95f)
+                                    scope.launch { activeProgress.snapTo(nextProg) }
+                                }
+                            }
+                        } else if (dragDir == -1) {
+                            dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtMost(0f)
+                            val prog = (-dragOffsetPx / travelDist).coerceIn(0f, 1.0f)
+                            scope.launch { activeProgress.snapTo(prog) }
+
+                            // Bead pushed all the way back into upper stack -> reverse click & decrement!
+                            if (-dragOffsetPx >= travelDist) {
+                                latestCommitDelta(-1)
+                                triggerStackImpact(toLower = false)
+                                triggerSourceSettle(fromUpper = false)
+                                dragOffsetPx += travelDist
+                                if (latestRawCount <= 0) {
+                                    dragDir = 0
+                                    activeDragDir = 0
+                                    dragOffsetPx = 0f
+                                    scope.launch { activeProgress.snapTo(0f) }
+                                } else {
+                                    val nextProg = (-dragOffsetPx / travelDist).coerceIn(0f, 0.95f)
+                                    scope.launch { activeProgress.snapTo(nextProg) }
+                                }
+                            }
                         }
                     },
                     onDragEnd = {
-                        accum = 0f
-                        scope.launch {
-                            strandOffsetPx.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f)
-                            )
+                        val velY = velocityTracker.calculateVelocity().y
+                        val currentProg = activeProgress.value
+                        val finishingDir = dragDir
+                        dragDir = 0
+                        dragOffsetPx = 0f
+
+                        if (finishingDir == 1) {
+                            val shouldCommit = currentProg >= 0.42f || velY > 750f
+                            scope.launch {
+                                if (shouldCommit) {
+                                    activeProgress.animateTo(1f, tween(95, easing = FastOutLinearInEasing))
+                                    activeDragDir = 0
+                                    activeProgress.snapTo(0f)
+                                    latestCommitDelta(1)
+                                    triggerStackImpact(toLower = true)
+                                    triggerSourceSettle(fromUpper = true)
+                                } else {
+                                    // Dropped early -> slide softly back onto upper stack without counting
+                                    activeProgress.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 540f))
+                                    activeDragDir = 0
+                                }
+                            }
+                        } else if (finishingDir == -1) {
+                            val shouldCommit = currentProg >= 0.42f || velY < -750f
+                            scope.launch {
+                                if (shouldCommit) {
+                                    activeProgress.animateTo(1f, tween(95, easing = FastOutLinearInEasing))
+                                    activeDragDir = 0
+                                    activeProgress.snapTo(0f)
+                                    latestCommitDelta(-1)
+                                    triggerStackImpact(toLower = false)
+                                    triggerSourceSettle(fromUpper = false)
+                                } else {
+                                    // Released early -> falls softly back onto lower stack without undoing
+                                    activeProgress.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 540f))
+                                    activeDragDir = 0
+                                }
+                            }
+                        } else {
+                            activeDragDir = 0
+                            scope.launch { activeProgress.snapTo(0f) }
                         }
                     },
                     onDragCancel = {
-                        accum = 0f
+                        dragDir = 0
+                        dragOffsetPx = 0f
                         scope.launch {
-                            strandOffsetPx.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f)
-                            )
+                            activeProgress.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 560f))
+                            activeDragDir = 0
                         }
                     }
                 )
@@ -420,13 +642,14 @@ fun TasbihCounterScreen(
                     }
                     val nearStrand = abs(offset.x - strandCenterX) <= canvasWidthPx * 0.26f
                     if (latestTapToCount || nearStrand) {
-                        latestApplyDelta(1, true)
+                        latestLaunchTap()
                     }
                 }
             }
             .testTag("tasbih_counter_screen")
     ) {
-        // FULL-SCREEN photorealistic Tasbih bead strand extending edge-to-edge behind system bars
+        // FULL-SCREEN photorealistic Tasbih strand with static cord, 33-bead disk dividers,
+        // and realistic single-bead touch-and-drag crossing physics
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -435,6 +658,7 @@ fun TasbihCounterScreen(
             val w = size.width
             val h = size.height
             if (w <= 2f || h <= 2f || !w.isFinite() || !h.isFinite()) return@Canvas
+
             val cx = if (leftHanded) w * 0.32f else w * 0.68f
             val gapCenterY = h * 0.50f
             val glowRadius = (w * 0.42f).coerceAtLeast(16f)
@@ -450,26 +674,51 @@ fun TasbihCounterScreen(
                 center = Offset(cx, gapCenterY)
             )
 
-            // Exact physical proportions matching the reference screenshots (720x1465 ratio)
+            // Exact physical proportions measured from the reference video frames (432x960)
             val beadW = (w * if (material == TasbihMaterial.AMBER) 0.215f else 0.232f).coerceAtLeast(8f)
             val beadH = (beadW * material.beadHeightToWidth).coerceAtLeast(8f)
+            val divW = (w * 0.268f).coerceAtLeast(12f)
+            val divH = (divW * material.dividerHeightToWidth).coerceAtLeast(6f)
             val imameW = (w * 0.244f).coerceAtLeast(8f)
             val imameH = (imameW * material.imameHeightToWidth).coerceAtLeast(16f)
             val gapHeight = h * 0.228f
-            val pitch = beadH * 1.025f
 
-            val dragY = strandOffsetPx.value.let { if (it.isFinite()) it else 0f }
+            val gapTopY = gapCenterY - gapHeight * 0.5f
+            val gapBottomY = gapCenterY + gapHeight * 0.5f
 
-            // Continuous full-height twisted silk cord behind the beads
+            fun pieceHeight(piece: StrandPiece): Float = when (piece) {
+                StrandPiece.BEAD -> beadH
+                StrandPiece.DISK_DIVIDER -> divH
+                StrandPiece.IMAME -> imameH
+            }
+
+            fun pieceWidth(piece: StrandPiece): Float = when (piece) {
+                StrandPiece.BEAD -> beadW
+                StrandPiece.DISK_DIVIDER -> divW
+                StrandPiece.IMAME -> imameW
+            }
+
+            fun pieceBitmap(piece: StrandPiece): ImageBitmap = when (piece) {
+                StrandPiece.BEAD -> beadBitmap
+                StrandPiece.DISK_DIVIDER -> dividerBitmap
+                StrandPiece.IMAME -> imameBitmap
+            }
+
+            fun pieceStepGap(piece: StrandPiece): Float = when (piece) {
+                StrandPiece.BEAD -> beadH * 1.022f
+                StrandPiece.DISK_DIVIDER -> divH * 1.08f
+                StrandPiece.IMAME -> imameH * 0.99f
+            }
+
+            // Static full-height twisted silk cord (never scrolls like a scrollbar!)
             val cordW = (w * 0.0115f).coerceAtLeast(3.5f).roundToInt().coerceAtLeast(2)
             val cordX = (cx - cordW / 2f).roundToInt()
             val safeCordSrcW = cordBitmap.width.coerceAtLeast(1)
             val tileH = (cordW * (cordBitmap.height.toFloat() / safeCordSrcW.toFloat()))
                 .roundToInt()
                 .coerceAtLeast(48)
-            var cordY = (dragY % tileH).roundToInt() - tileH
-            val maxCordY = h.roundToInt() + tileH
-            while (cordY < maxCordY) {
+            var cordY = 0
+            while (cordY < h.roundToInt() + tileH) {
                 drawImage(
                     image = cordBitmap,
                     dstOffset = IntOffset(cordX, cordY),
@@ -478,84 +727,91 @@ fun TasbihCounterScreen(
                 cordY += tileH
             }
 
-            // Lower (completed/pulled) stack flowing TOP -> DOWN beneath the cord gap
-            val lowerStack = TasbihStrandEngine.lowerStackTopToDown(
-                count = currentRawCount,
-                totalTarget = activeItem.totalTarget,
-                maxVisible = 6
-            )
-            var lowerCursorY = gapCenterY + gapHeight * 0.5f + dragY
-            lowerStack.forEach { piece ->
-                when (piece) {
-                    StrandPiece.IMAME -> {
-                        val drawY = lowerCursorY
-                        if (drawY < h + imameH && drawY + imameH > -imameH) {
-                            drawImage(
-                                image = imameBitmap,
-                                dstOffset = IntOffset(
-                                    (cx - imameW / 2f).roundToInt(),
-                                    drawY.roundToInt()
-                                ),
-                                dstSize = IntSize(imameW.roundToInt(), imameH.roundToInt())
-                            )
-                        }
-                        lowerCursorY += imameH * 0.99f
-                    }
-                    StrandPiece.BEAD -> {
-                        val drawY = lowerCursorY
-                        if (drawY < h + beadH && drawY + beadH > -beadH) {
-                            drawImage(
-                                image = beadBitmap,
-                                dstOffset = IntOffset(
-                                    (cx - beadW / 2f).roundToInt(),
-                                    drawY.roundToInt()
-                                ),
-                                dstSize = IntSize(beadW.roundToInt(), beadH.roundToInt())
-                            )
-                        }
-                        lowerCursorY += pitch
-                    }
-                }
-            }
+            val prog = activeProgress.value.let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
+            val dragDir = activeDragDir
+            val cascadeOffset = resetCascadePx.value.let { if (it.isFinite()) it else 0f }
 
-            // Upper (waiting) stack flowing BOTTOM -> UP above the cord gap
             val upperStack = TasbihStrandEngine.upperStackBottomToUp(
                 count = currentRawCount,
                 totalTarget = activeItem.totalTarget,
-                maxVisible = 6
+                maxVisible = 7
             )
-            var upperCursorBottomY = gapCenterY - gapHeight * 0.5f + dragY
-            upperStack.forEach { piece ->
-                when (piece) {
-                    StrandPiece.IMAME -> {
-                        val topY = upperCursorBottomY - imameH
-                        if (topY < h + imameH && upperCursorBottomY > -imameH) {
-                            drawImage(
-                                image = imameBitmap,
-                                dstOffset = IntOffset(
-                                    (cx - imameW / 2f).roundToInt(),
-                                    topY.roundToInt()
-                                ),
-                                dstSize = IntSize(imameW.roundToInt(), imameH.roundToInt())
-                            )
-                        }
-                        upperCursorBottomY -= imameH * 0.99f
-                    }
-                    StrandPiece.BEAD -> {
-                        val topY = upperCursorBottomY - beadH
-                        if (topY < h + beadH && upperCursorBottomY > -beadH) {
-                            drawImage(
-                                image = beadBitmap,
-                                dstOffset = IntOffset(
-                                    (cx - beadW / 2f).roundToInt(),
-                                    topY.roundToInt()
-                                ),
-                                dstSize = IntSize(beadW.roundToInt(), beadH.roundToInt())
-                            )
-                        }
-                        upperCursorBottomY -= pitch
-                    }
+            val lowerStack = TasbihStrandEngine.lowerStackTopToDown(
+                count = currentRawCount,
+                totalTarget = activeItem.totalTarget,
+                maxVisible = 7
+            )
+
+            // Draw resting LOWER stack (skip index 0 when dragging it upward!)
+            val lowerSkipFirst = dragDir == -1 && lowerStack.isNotEmpty()
+            var lowerCursorY = gapBottomY + lowerImpactPx.value + lowerSettlePx.value + cascadeOffset
+            lowerStack.forEachIndexed { idx, piece ->
+                val ph = pieceHeight(piece)
+                val pw = pieceWidth(piece)
+                if (!(idx == 0 && lowerSkipFirst)) {
+                    drawStrandPiece(
+                        bitmap = pieceBitmap(piece),
+                        cx = cx,
+                        topY = lowerCursorY,
+                        pw = pw,
+                        ph = ph,
+                        canvasH = h
+                    )
                 }
+                lowerCursorY += pieceStepGap(piece)
+            }
+
+            // Draw resting UPPER stack (skip index 0 when dragging it downward!)
+            val upperSkipFirst = dragDir == 1 && upperStack.isNotEmpty()
+            var upperCursorBottomY = gapTopY + upperImpactPx.value + upperSettlePx.value + cascadeOffset
+            upperStack.forEachIndexed { idx, piece ->
+                val ph = pieceHeight(piece)
+                val pw = pieceWidth(piece)
+                val topY = upperCursorBottomY - ph
+                if (!(idx == 0 && upperSkipFirst)) {
+                    drawStrandPiece(
+                        bitmap = pieceBitmap(piece),
+                        cx = cx,
+                        topY = topY,
+                        pw = pw,
+                        ph = ph,
+                        canvasH = h
+                    )
+                }
+                upperCursorBottomY -= pieceStepGap(piece)
+            }
+
+            // Draw THE SINGLE DETACHED MOVING BEAD sliding smoothly along the silk cord!
+            if (dragDir == 1 && upperStack.isNotEmpty()) {
+                val movingPiece = upperStack.first()
+                val pw = pieceWidth(movingPiece)
+                val ph = pieceHeight(movingPiece)
+                val startTopY = gapTopY - ph
+                val endTopY = gapBottomY - ph * 0.96f
+                val drawTopY = startTopY + (endTopY - startTopY) * prog
+                drawStrandPiece(
+                    bitmap = pieceBitmap(movingPiece),
+                    cx = cx,
+                    topY = drawTopY,
+                    pw = pw,
+                    ph = ph,
+                    canvasH = h
+                )
+            } else if (dragDir == -1 && lowerStack.isNotEmpty()) {
+                val movingPiece = lowerStack.first()
+                val pw = pieceWidth(movingPiece)
+                val ph = pieceHeight(movingPiece)
+                val startTopY = gapBottomY
+                val endTopY = gapTopY - ph * 0.04f
+                val drawTopY = startTopY + (endTopY - startTopY) * prog
+                drawStrandPiece(
+                    bitmap = pieceBitmap(movingPiece),
+                    cx = cx,
+                    topY = drawTopY,
+                    pw = pw,
+                    ph = ph,
+                    canvasH = h
+                )
             }
 
             // Soft top & bottom black vignette fades so beads dissolve cleanly behind system bars
@@ -565,7 +821,7 @@ fun TasbihCounterScreen(
                     startY = 0f,
                     endY = h * 0.16f
                 ),
-                size = androidx.compose.ui.geometry.Size(w, h * 0.16f)
+                size = Size(w, h * 0.16f)
             )
             drawRect(
                 brush = Brush.verticalGradient(
@@ -574,11 +830,11 @@ fun TasbihCounterScreen(
                     endY = h
                 ),
                 topLeft = Offset(0f, h * 0.86f),
-                size = androidx.compose.ui.geometry.Size(w, h * 0.14f)
+                size = Size(w, h * 0.14f)
             )
         }
 
-        // SAFE-AREA EDITORIAL HUD LAYER (cleanly clears status bar, cutout, and gesture nav bar)
+        // SAFE-AREA EDITORIAL HUD LAYER
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -612,6 +868,7 @@ fun TasbihCounterScreen(
 
                 Row(
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { showDhikrSheet = true }
                         .padding(horizontal = 6.dp, vertical = 10.dp)
@@ -738,7 +995,6 @@ fun TasbihCounterScreen(
 
                         Spacer(modifier = Modifier.height(34.dp))
 
-                        // Oversized minimalist count numeral matching the reference app
                         Text(
                             text = displayState.displayCount.toString(),
                             fontFamily = PlusJakartaSansFontFamily,
@@ -782,7 +1038,7 @@ fun TasbihCounterScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Slim segmented horizontal progress bars (exact motif from screenshots)
+                        // Slim segmented horizontal progress bars matching the video
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -808,14 +1064,16 @@ fun TasbihCounterScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(14.dp))
 
+                        // Exact "Round X · Y today" editorial metadata line from the video
+                        val roundNumber = totalSets + 1
                         Text(
                             text = when (language) {
-                                AppLanguage.AMHARIC -> "ዛሬ $todayTotal"
-                                AppLanguage.OROMIC -> "Har'a $todayTotal"
-                                AppLanguage.ARABIC -> "$todayTotal اليوم"
-                                AppLanguage.ENGLISH -> "$todayTotal today"
+                                AppLanguage.AMHARIC -> "ዙር $roundNumber  ·  ዛሬ $todayTotal"
+                                AppLanguage.OROMIC -> "Marsaa $roundNumber  ·  Har'a $todayTotal"
+                                AppLanguage.ARABIC -> "الجولة $roundNumber  ·  $todayTotal اليوم"
+                                AppLanguage.ENGLISH -> "Round $roundNumber  ·  $todayTotal today"
                             },
                             fontFamily = PlusJakartaSansFontFamily,
                             fontWeight = FontWeight.Normal,
@@ -823,7 +1081,6 @@ fun TasbihCounterScreen(
                             color = TextMuted
                         )
 
-                        // Closing prophetic dua revealed cleanly when After prayer hits 33/33/33
                         AnimatedVisibility(
                             visible = displayState.showClosingDua,
                             enter = fadeIn(),
@@ -873,6 +1130,7 @@ fun TasbihCounterScreen(
             ) {
                 Row(
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { showResetDialog = true }
                         .padding(horizontal = 10.dp, vertical = 12.dp)
@@ -911,6 +1169,8 @@ fun TasbihCounterScreen(
             countsByDhikr = countsByDhikr,
             accentColor = material.accentColor,
             onSelect = { idx ->
+                activeTapJob?.cancel()
+                activeDragDir = 0
                 selectedIndex = idx
                 showDhikrSheet = false
                 persist()
@@ -932,7 +1192,9 @@ fun TasbihCounterScreen(
             onSelectMaterial = { chosen ->
                 material = chosen
                 persist()
-                playBeadFeedback(isMilestone = false)
+                // Preview the exact real bead click sound for the newly chosen material!
+                playSound(clickSoundIds[chosen] ?: 0, 0.90f, 1.0f)
+                vibrateTick(isHeavy = false)
             },
             onToggleSound = { soundEnabled = it; persist() },
             onToggleVibration = { vibrationEnabled = it; persist() },
@@ -950,12 +1212,45 @@ fun TasbihCounterScreen(
             dhikrTitle = activeItem.localizedTitle(language),
             accentColor = material.accentColor,
             onConfirm = {
+                activeTapJob?.cancel()
+                activeDragDir = 0
                 countsByDhikr[activeItem.id] = 0
                 showResetDialog = false
                 persist()
-                playBeadFeedback(isMilestone = false, reversePitch = true)
+                playResetRestoreSound()
+                // Physical cascading drop settle back onto the imame!
+                scope.launch {
+                    resetCascadePx.snapTo(-46f)
+                    resetCascadePx.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.62f, stiffness = 360f)
+                    )
+                }
             },
             onDismiss = { showResetDialog = false }
+        )
+    }
+}
+
+private fun DrawScope.drawStrandPiece(
+    bitmap: ImageBitmap,
+    cx: Float,
+    topY: Float,
+    pw: Float,
+    ph: Float,
+    canvasH: Float
+) {
+    if (topY < canvasH + ph && topY + ph > -ph) {
+        drawImage(
+            image = bitmap,
+            dstOffset = IntOffset(
+                (cx - pw / 2f).roundToInt(),
+                topY.roundToInt()
+            ),
+            dstSize = IntSize(
+                pw.roundToInt().coerceAtLeast(1),
+                ph.roundToInt().coerceAtLeast(1)
+            )
         )
     }
 }
