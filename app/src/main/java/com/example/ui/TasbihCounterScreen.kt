@@ -220,16 +220,17 @@ fun TasbihCounterScreen(
             Log.w("TasbihAudio", "SoundPool init failed", it)
         }.getOrNull()
     }
-    val clickSoundIds = remember(soundPool) {
+    val clickVariationSoundIds = remember(soundPool) {
         if (soundPool == null) emptyMap()
         else runCatching {
-            mapOf(
-                TasbihMaterial.KUKA_WOOD to soundPool.load(context, R.raw.tasbih_kuka_click, 1),
-                TasbihMaterial.AMBER to soundPool.load(context, R.raw.tasbih_amber_click, 1),
-                TasbihMaterial.OLTU_STONE to soundPool.load(context, R.raw.tasbih_oltu_click, 1)
-            )
+            TasbihMaterial.entries.associateWith { mat ->
+                mat.clickSoundVariations.map { resId ->
+                    resId to soundPool.load(context, resId, 1)
+                }
+            }
         }.getOrDefault(emptyMap())
     }
+    val lastClickVariationIdx = remember { mutableMapOf<TasbihMaterial, Int>() }
     val dividerSoundIds = remember(soundPool) {
         if (soundPool == null) emptyMap()
         else runCatching {
@@ -363,30 +364,47 @@ fun TasbihCounterScreen(
         }
     }
 
+    fun playMaterialClick(targetMaterial: TasbihMaterial) {
+        val bank = clickVariationSoundIds[targetMaterial]
+        val variations = targetMaterial.clickSoundVariations
+        if (variations.isEmpty()) return
+        val prevIdx = lastClickVariationIdx[targetMaterial] ?: -1
+        val nextIdx = if (variations.size <= 1) {
+            0
+        } else {
+            val candidate = Random.nextInt(variations.size - 1)
+            if (candidate >= prevIdx && prevIdx >= 0) candidate + 1 else candidate
+        }
+        lastClickVariationIdx[targetMaterial] = nextIdx
+        val resId = variations[nextIdx]
+        val soundId = bank?.getOrNull(nextIdx)?.second ?: 0
+        // Play at exact 1.0f pitch so each distinct real video click retains its true natural tone!
+        playSound(soundId, resId, 1.0f, 1.0f)
+    }
+
     fun playBeadFeedback(
         isDivider: Boolean,
         isImameComplete: Boolean,
         reversePitch: Boolean = false
     ) {
-        val jitter = (Random.nextFloat() - 0.5f) * 0.04f
         when {
             isImameComplete && !reversePitch -> {
-                playSound(imameCompleteSoundId, R.raw.tasbih_imame_complete, 1.0f, 1.0f + jitter)
+                playSound(imameCompleteSoundId, R.raw.tasbih_imame_complete, 1.0f, 1.0f)
                 vibrateTick(isHeavy = true)
             }
             isDivider && !reversePitch -> {
-                playSound(dividerSoundIds[material] ?: 0, material.dividerSoundRes, 1.0f, 1.0f + jitter)
+                playSound(dividerSoundIds[material] ?: 0, material.dividerSoundRes, 1.0f, 1.0f)
                 vibrateTick(isHeavy = true)
             }
             reversePitch -> {
                 val id = reverseSoundIds[material] ?: 0
-                val baseRate = if (material == TasbihMaterial.OLTU_STONE) 0.90f else 0.98f
-                val vol = if (material == TasbihMaterial.OLTU_STONE) 0.78f else 0.92f
-                playSound(id, material.reverseSoundRes, vol, baseRate + jitter)
+                val rate = if (material == TasbihMaterial.OLTU_STONE) 0.92f else 1.0f
+                val vol = if (material == TasbihMaterial.OLTU_STONE) 0.78f else 1.0f
+                playSound(id, material.reverseSoundRes, vol, rate)
                 vibrateTick(isHeavy = false)
             }
             else -> {
-                playSound(clickSoundIds[material] ?: 0, material.clickSoundRes, 1.0f, 1.0f + jitter)
+                playMaterialClick(material)
                 vibrateTick(isHeavy = false)
             }
         }
@@ -956,7 +974,7 @@ fun TasbihCounterScreen(
                         soundEnabled = !soundEnabled
                         persist()
                         if (soundEnabled) {
-                            playSound(clickSoundIds[material] ?: 0, material.clickSoundRes, 1.0f, 1.0f)
+                            playMaterialClick(material)
                         }
                     },
                     modifier = Modifier.testTag("tasbih_sound_toggle")
@@ -1251,15 +1269,15 @@ fun TasbihCounterScreen(
             onSelectMaterial = { chosen ->
                 material = chosen
                 persist()
-                // Preview the exact real bead click sound for the newly chosen material!
-                playSound(clickSoundIds[chosen] ?: 0, chosen.clickSoundRes, 1.0f, 1.0f)
+                // Preview an exact real bead click from the newly chosen material's bank!
+                playMaterialClick(chosen)
                 vibrateTick(isHeavy = false)
             },
             onToggleSound = { enabled ->
                 soundEnabled = enabled
                 persist()
                 if (enabled) {
-                    playSound(clickSoundIds[material] ?: 0, material.clickSoundRes, 1.0f, 1.0f)
+                    playMaterialClick(material)
                 }
             },
             onToggleVibration = { vibrationEnabled = it; persist() },

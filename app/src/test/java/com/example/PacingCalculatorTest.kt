@@ -1461,6 +1461,9 @@ class PacingCalculatorTest {
         assertEquals(com.example.ui.TasbihMaterial.KUKA_WOOD, com.example.ui.TasbihMaterial.fromCode("unknown"))
         assertEquals(com.example.ui.TasbihMaterial.AMBER, com.example.ui.TasbihMaterial.fromCode("amber"))
         assertEquals(com.example.ui.TasbihMaterial.OLTU_STONE, com.example.ui.TasbihMaterial.fromCode("oltu_stone"))
+        assertEquals(6, com.example.ui.TasbihMaterial.KUKA_WOOD.clickSoundVariations.size)
+        assertEquals(5, com.example.ui.TasbihMaterial.AMBER.clickSoundVariations.size)
+        assertEquals(6, com.example.ui.TasbihMaterial.OLTU_STONE.clickSoundVariations.size)
 
         val items = com.example.ui.TasbihDhikrCatalog.items
         assertEquals(11, items.size)

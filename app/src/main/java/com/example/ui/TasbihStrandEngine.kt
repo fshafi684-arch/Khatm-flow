@@ -18,6 +18,7 @@ enum class TasbihMaterial(
     val imameDrawableRes: Int,
     val cordDrawableRes: Int,
     val clickSoundRes: Int,
+    val clickSoundVariations: List<Int>,
     val dividerSoundRes: Int,
     val reverseSoundRes: Int,
     val accentColor: Color,
@@ -33,6 +34,14 @@ enum class TasbihMaterial(
         imameDrawableRes = R.drawable.tasbih_kuka_imame,
         cordDrawableRes = R.drawable.tasbih_kuka_cord,
         clickSoundRes = R.raw.tasbih_kuka_click,
+        clickSoundVariations = listOf(
+            R.raw.tasbih_kuka_click,
+            R.raw.tasbih_kuka_c2,
+            R.raw.tasbih_kuka_c3,
+            R.raw.tasbih_kuka_c4,
+            R.raw.tasbih_kuka_c5,
+            R.raw.tasbih_kuka_c6
+        ),
         dividerSoundRes = R.raw.tasbih_kuka_divider,
         reverseSoundRes = R.raw.tasbih_kuka_reverse,
         accentColor = Color(0xFFE0A96D),
@@ -48,6 +57,13 @@ enum class TasbihMaterial(
         imameDrawableRes = R.drawable.tasbih_amber_imame,
         cordDrawableRes = R.drawable.tasbih_amber_cord,
         clickSoundRes = R.raw.tasbih_amber_click,
+        clickSoundVariations = listOf(
+            R.raw.tasbih_amber_click,
+            R.raw.tasbih_amber_c2,
+            R.raw.tasbih_amber_c3,
+            R.raw.tasbih_amber_c4,
+            R.raw.tasbih_amber_c5
+        ),
         dividerSoundRes = R.raw.tasbih_amber_divider,
         reverseSoundRes = R.raw.tasbih_amber_reverse,
         accentColor = Color(0xFFE89E36),
@@ -63,6 +79,14 @@ enum class TasbihMaterial(
         imameDrawableRes = R.drawable.tasbih_oltu_imame,
         cordDrawableRes = R.drawable.tasbih_oltu_cord,
         clickSoundRes = R.raw.tasbih_oltu_click,
+        clickSoundVariations = listOf(
+            R.raw.tasbih_oltu_click,
+            R.raw.tasbih_oltu_c2,
+            R.raw.tasbih_oltu_c3,
+            R.raw.tasbih_oltu_c4,
+            R.raw.tasbih_oltu_c5,
+            R.raw.tasbih_oltu_c6
+        ),
         dividerSoundRes = R.raw.tasbih_oltu_divider,
         reverseSoundRes = R.raw.tasbih_oltu_click,
         accentColor = Color(0xFFE4E4E4),
