@@ -2,16 +2,13 @@ package com.example.ui
 
 import android.app.Activity
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.MediaPlayer
-import android.media.SoundPool
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.util.Log
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -96,6 +93,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.R
 import com.example.data.TasbihSavedState
 import com.example.domain.DateHelper
@@ -104,7 +103,6 @@ import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.util.Collections
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -164,7 +162,7 @@ fun TasbihCounterScreen(
     val currentRawCount = countsByDhikr[activeItem.id] ?: 0
     val displayState = TasbihStrandEngine.displayState(activeItem, currentRawCount, language)
 
-    // Keep screen awake, enforce white system bar icons, and bind hardware volume keys to MEDIA stream
+    // Keep screen awake, enforce true immersive full screen, and bind volume keys to MEDIA stream
     DisposableEffect(keepScreenOn, view) {
         runCatching { view.keepScreenOn = keepScreenOn }
         val activity = context as? Activity
@@ -175,8 +173,17 @@ fun TasbihCounterScreen(
         val prevVolumeStream = activity?.volumeControlStream
         runCatching {
             activity?.volumeControlStream = AudioManager.STREAM_MUSIC
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && window != null) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
             controller?.isAppearanceLightStatusBars = false
             controller?.isAppearanceLightNavigationBars = false
+            controller?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
         }
         onDispose {
             runCatching { view.keepScreenOn = false }
@@ -192,87 +199,12 @@ fun TasbihCounterScreen(
         runCatching { focusRequester.requestFocus() }
     }
 
-    // Zero-latency SoundPool routed through USAGE_MEDIA (so clicks are never silenced by muted
-    // "Touch/System" settings or emulators), with load-readiness tracking & MediaPlayer fallback.
-    val tasbihAudioAttributes = remember {
-        AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-    }
-    val loadedSoundIds = remember { Collections.synchronizedSet(mutableSetOf<Int>()) }
-    val soundPool = remember(tasbihAudioAttributes) {
-        runCatching {
-            SoundPool.Builder()
-                .setMaxStreams(8)
-                .setAudioAttributes(tasbihAudioAttributes)
-                .build()
-                .apply {
-                    setOnLoadCompleteListener { _, sampleId, status ->
-                        if (status == 0) {
-                            loadedSoundIds.add(sampleId)
-                        } else {
-                            Log.w("TasbihAudio", "Failed to load sampleId=$sampleId status=$status")
-                        }
-                    }
-                }
-        }.onFailure {
-            Log.w("TasbihAudio", "SoundPool init failed", it)
-        }.getOrNull()
-    }
-    val clickVariationSoundIds = remember(soundPool) {
-        if (soundPool == null) emptyMap()
-        else runCatching {
-            TasbihMaterial.entries.associateWith { mat ->
-                mat.clickSoundVariations.map { resId ->
-                    resId to soundPool.load(context, resId, 1)
-                }
-            }
-        }.getOrDefault(emptyMap())
-    }
+    // Direct 48kHz stereo AudioTrack(MODE_STATIC) engine on USAGE_MEDIA with fixed MediaPlayer fallback
+    val audioEngine = remember(context) { TasbihAudioEngine(context, scope) }
     val lastClickVariationIdx = remember { mutableMapOf<TasbihMaterial, Int>() }
-    val dividerSoundIds = remember(soundPool) {
-        if (soundPool == null) emptyMap()
-        else runCatching {
-            mapOf(
-                TasbihMaterial.KUKA_WOOD to soundPool.load(context, R.raw.tasbih_kuka_divider, 1),
-                TasbihMaterial.AMBER to soundPool.load(context, R.raw.tasbih_amber_divider, 1),
-                TasbihMaterial.OLTU_STONE to soundPool.load(context, R.raw.tasbih_oltu_divider, 1)
-            )
-        }.getOrDefault(emptyMap())
-    }
-    val reverseSoundIds = remember(soundPool) {
-        if (soundPool == null) emptyMap()
-        else runCatching {
-            mapOf(
-                TasbihMaterial.KUKA_WOOD to soundPool.load(context, R.raw.tasbih_kuka_reverse, 1),
-                TasbihMaterial.AMBER to soundPool.load(context, R.raw.tasbih_amber_reverse, 1),
-                TasbihMaterial.OLTU_STONE to soundPool.load(context, R.raw.tasbih_oltu_click, 1)
-            )
-        }.getOrDefault(emptyMap())
-    }
-    val imameCompleteSoundId = remember(soundPool) {
-        if (soundPool == null) 0
-        else runCatching { soundPool.load(context, R.raw.tasbih_imame_complete, 1) }.getOrDefault(0)
-    }
-    val resetRestoreSoundId = remember(soundPool) {
-        if (soundPool == null) 0
-        else runCatching { soundPool.load(context, R.raw.tasbih_reset_restore, 1) }.getOrDefault(0)
-    }
-    val activePlayers = remember { Collections.synchronizedList(mutableListOf<MediaPlayer>()) }
-    DisposableEffect(soundPool) {
-        onDispose {
-            runCatching {
-                synchronized(activePlayers) {
-                    activePlayers.forEach { player ->
-                        runCatching { player.release() }
-                    }
-                    activePlayers.clear()
-                }
-                loadedSoundIds.clear()
-                soundPool?.release()
-            }
-        }
+    var mediaVolumeMuted by remember { mutableStateOf(audioEngine.isMediaVolumeZero()) }
+    DisposableEffect(audioEngine) {
+        onDispose { audioEngine.release() }
     }
 
     val vibrator = remember(context) {
@@ -327,45 +259,13 @@ fun TasbihCounterScreen(
         }
     }
 
-    fun playMediaPlayerFallback(resId: Int, volume: Float) {
-        runCatching {
-            val mp = MediaPlayer.create(context, resId) ?: return
-            mp.setAudioAttributes(tasbihAudioAttributes)
-            mp.setVolume(volume, volume)
-            activePlayers.add(mp)
-            mp.setOnCompletionListener { player ->
-                activePlayers.remove(player)
-                runCatching { player.release() }
-            }
-            mp.setOnErrorListener { player, _, _ ->
-                activePlayers.remove(player)
-                runCatching { player.release() }
-                true
-            }
-            mp.start()
-        }.onFailure {
-            Log.w("TasbihAudio", "MediaPlayer fallback failed for resId=$resId", it)
-        }
-    }
-
-    fun playSound(soundId: Int, rawResId: Int, volume: Float, rate: Float) {
+    fun playSoundRes(rawResId: Int, volume: Float = 1.0f, rate: Float = 1.0f) {
         if (!soundEnabled) return
-        val clampedVol = volume.coerceIn(0f, 1f)
-        val clampedRate = rate.coerceIn(0.80f, 1.20f)
-        val streamId = if (soundPool != null && soundId != 0 && loadedSoundIds.contains(soundId)) {
-            runCatching {
-                soundPool.play(soundId, clampedVol, clampedVol, 1, 0, clampedRate)
-            }.getOrDefault(0)
-        } else {
-            0
-        }
-        if (streamId == 0) {
-            playMediaPlayerFallback(rawResId, clampedVol)
-        }
+        mediaVolumeMuted = audioEngine.isMediaVolumeZero()
+        audioEngine.play(rawResId, volume, rate)
     }
 
     fun playMaterialClick(targetMaterial: TasbihMaterial) {
-        val bank = clickVariationSoundIds[targetMaterial]
         val variations = targetMaterial.clickSoundVariations
         if (variations.isEmpty()) return
         val prevIdx = lastClickVariationIdx[targetMaterial] ?: -1
@@ -376,10 +276,8 @@ fun TasbihCounterScreen(
             if (candidate >= prevIdx && prevIdx >= 0) candidate + 1 else candidate
         }
         lastClickVariationIdx[targetMaterial] = nextIdx
-        val resId = variations[nextIdx]
-        val soundId = bank?.getOrNull(nextIdx)?.second ?: 0
-        // Play at exact 1.0f pitch so each distinct real video click retains its true natural tone!
-        playSound(soundId, resId, 1.0f, 1.0f)
+        // Exact 1.0f pitch preserves every distinct real video click's true natural tone!
+        playSoundRes(variations[nextIdx], 1.0f, 1.0f)
     }
 
     fun playBeadFeedback(
@@ -389,18 +287,17 @@ fun TasbihCounterScreen(
     ) {
         when {
             isImameComplete && !reversePitch -> {
-                playSound(imameCompleteSoundId, R.raw.tasbih_imame_complete, 1.0f, 1.0f)
+                playSoundRes(R.raw.tasbih_imame_complete, 1.0f, 1.0f)
                 vibrateTick(isHeavy = true)
             }
             isDivider && !reversePitch -> {
-                playSound(dividerSoundIds[material] ?: 0, material.dividerSoundRes, 1.0f, 1.0f)
+                playSoundRes(material.dividerSoundRes, 1.0f, 1.0f)
                 vibrateTick(isHeavy = true)
             }
             reversePitch -> {
-                val id = reverseSoundIds[material] ?: 0
                 val rate = if (material == TasbihMaterial.OLTU_STONE) 0.92f else 1.0f
                 val vol = if (material == TasbihMaterial.OLTU_STONE) 0.78f else 1.0f
-                playSound(id, material.reverseSoundRes, vol, rate)
+                playSoundRes(material.reverseSoundRes, vol, rate)
                 vibrateTick(isHeavy = false)
             }
             else -> {
@@ -411,7 +308,7 @@ fun TasbihCounterScreen(
     }
 
     fun playResetRestoreSound() {
-        playSound(resetRestoreSoundId, R.raw.tasbih_reset_restore, 1.0f, 1.0f)
+        playSoundRes(R.raw.tasbih_reset_restore, 1.0f, 1.0f)
         if (vibrationEnabled && vibrator != null) {
             runCatching {
                 if (vibrator.hasVibrator()) {
@@ -1198,12 +1095,14 @@ fun TasbihCounterScreen(
                 }
             }
 
-            // Quiet bottom Reset control aligned under the text column (opposite the bead strand)
+            // Quiet bottom Reset control aligned under the text column (opposite the bead strand),
+            // plus a discreet tap-to-unmute pill ONLY when system media volume is literally 0.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = if (leftHanded) Arrangement.End else Arrangement.Start
+                horizontalArrangement = if (leftHanded) Arrangement.End else Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     modifier = Modifier
@@ -1233,6 +1132,44 @@ fun TasbihCounterScreen(
                         fontSize = 13.5.sp,
                         color = TextMuted
                     )
+                }
+
+                if (soundEnabled && mediaVolumeMuted) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF1E1B16))
+                            .clickable {
+                                audioEngine.raiseMediaVolumeToAudible()
+                                mediaVolumeMuted = audioEngine.isMediaVolumeZero()
+                                playMaterialClick(material)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("tasbih_unmute_volume_pill"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                            contentDescription = null,
+                            tint = material.accentColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = when (language) {
+                                AppLanguage.AMHARIC -> "ድምፅ ጨምር"
+                                AppLanguage.OROMIC -> "Sagalee dabali"
+                                AppLanguage.ARABIC -> "ارفع الصوت"
+                                AppLanguage.ENGLISH -> "Turn up volume"
+                            },
+                            fontFamily = PlusJakartaSansFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = material.accentColor
+                        )
+                    }
                 }
             }
         }
