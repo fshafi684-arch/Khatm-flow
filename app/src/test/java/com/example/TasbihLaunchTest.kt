@@ -153,4 +153,120 @@ class TasbihLaunchTest {
         assertTrue(endLower[1] == com.example.ui.StrandPiece.BEAD)
         assertTrue(endLower[2] == com.example.ui.StrandPiece.BEAD)
     }
+
+    @Test
+    fun backupRoundTrip_preservesAllProgressAndLeavesLegacyFieldsNull() {
+        val original = com.example.domain.KhatmFlowBackupData(
+            plan = com.example.domain.PacingCalculator.createDemoPlan("2026-12-28"),
+            groupKhatm = com.example.domain.BackupAndGroupHelper.defaultSampleGroupCircle(),
+            settings = com.example.model.AppSettings(userFirstName = "Amina"),
+            simulatedDayOffset = 0,
+            readingStreak = com.example.domain.ReadingStreakSavedData(
+                completedDatesIso = setOf("2026-12-26", "2026-12-27", "2026-12-28"),
+                lastCelebratedDateIso = "2026-12-28"
+            ),
+            tasbihState = TasbihSavedState(
+                phraseIndex = 1,
+                count = 17,
+                targetCount = 33,
+                totalSets = 4,
+                materialCode = "amber",
+                todayTotal = 83,
+                todayDateIso = "2026-12-28",
+                countsByDhikrEncoded = "subhanallah=17",
+                targetsByDhikrEncoded = "subhanallah=33"
+            ),
+            readingBookmarks = listOf(
+                com.example.domain.ReadingBookmark(
+                    id = "page_293",
+                    label = "Al-Kahf • p. 293",
+                    prayerSlot = null,
+                    madaniPage = 293,
+                    displayPage = 293,
+                    surahNumber = 18,
+                    ayahNumber = 1,
+                    updatedAtMillis = 123456L
+                )
+            ),
+            recentReads = listOf(
+                com.example.domain.RecentReadEntry(
+                    madaniPage = 293,
+                    surahNumber = 18,
+                    surahEnglishName = "Al-Kahf",
+                    updatedAtMillis = 123456L
+                )
+            ),
+            duaBookmarkIds = setOf("dua_1", "dua_2"),
+            disabledPrayerReminders = setOf("SUNRISE"),
+            readNotificationIds = setOf("notif_1")
+        )
+
+        val json = com.example.domain.BackupAndGroupHelper.exportToJson(original)
+        val restored = com.example.domain.BackupAndGroupHelper.importFromJson(json).getOrThrow()
+
+        assertTrue(restored.readingStreak?.completedDatesIso == original.readingStreak?.completedDatesIso)
+        assertTrue(restored.tasbihState?.count == 17)
+        assertTrue(restored.tasbihState?.todayTotal == 83)
+        assertTrue(restored.tasbihState?.materialCode == "amber")
+        assertTrue(restored.readingBookmarks?.singleOrNull()?.madaniPage == 293)
+        assertTrue(restored.recentReads?.singleOrNull()?.surahNumber == 18)
+        assertTrue(restored.duaBookmarkIds == setOf("dua_1", "dua_2"))
+        assertTrue(restored.disabledPrayerReminders == setOf("SUNRISE"))
+        assertTrue(restored.readNotificationIds == setOf("notif_1"))
+
+        // Legacy v1 backup without new keys parses cleanly with nulls so existing DataStore keys stay intact
+        val legacyJson = """{"version":1,"simulatedDayOffset":0,"settings":{}}"""
+        val legacyRestored = com.example.domain.BackupAndGroupHelper.importFromJson(legacyJson).getOrThrow()
+        assertTrue(legacyRestored.readingStreak == null)
+        assertTrue(legacyRestored.tasbihState == null)
+        assertTrue(legacyRestored.readingBookmarks == null)
+        assertTrue(legacyRestored.duaBookmarkIds == null)
+    }
+
+    @Test
+    fun tasbihCounterScreen_blocksOverwriteUntilLoadedThenHydratesSavedProgress() {
+        var lastSaved: TasbihSavedState? = null
+        val isLoadedState = androidx.compose.runtime.mutableStateOf(false)
+        val savedStateHolder = androidx.compose.runtime.mutableStateOf(TasbihSavedState())
+
+        composeRule.setContent {
+            KhatmFlowTheme(darkTheme = true) {
+                TasbihCounterScreen(
+                    language = AppLanguage.AMHARIC,
+                    savedState = savedStateHolder.value,
+                    onUpdateState = { lastSaved = it },
+                    onDismiss = {},
+                    isLoaded = isLoadedState.value
+                )
+            }
+        }
+
+        // Tap before DataStore finishes loading must NOT persist zeros over user progress
+        composeRule.onNodeWithTag("tasbih_tap_circle").performClick()
+        composeRule.mainClock.advanceTimeBy(300)
+        composeRule.waitForIdle()
+        assertTrue("Expected no overwrite before hydration, got $lastSaved", lastSaved == null)
+
+        // Deliver real persisted DataStore state and verify next tap increments from saved count (7 -> 8)
+        val today = com.example.domain.DateHelper.todayIso()
+        composeRule.runOnIdle {
+            savedStateHolder.value = TasbihSavedState(
+                phraseIndex = 0,
+                count = 7,
+                targetCount = 33,
+                totalSets = 2,
+                todayTotal = 42,
+                todayDateIso = today
+            )
+            isLoadedState.value = true
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tasbih_tap_circle").performClick()
+        composeRule.mainClock.advanceTimeBy(300)
+        composeRule.waitForIdle()
+        assertTrue(
+            "Expected count == 8 and todayTotal == 43 after hydration, got $lastSaved",
+            lastSaved?.count == 8 && lastSaved?.todayTotal == 43
+        )
+    }
 }

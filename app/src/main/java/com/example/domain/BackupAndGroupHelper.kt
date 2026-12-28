@@ -12,6 +12,7 @@ import com.example.model.PrayerSlot
 import com.example.model.ReaderDisplayMode
 import com.example.model.ReaderViewUnit
 import com.example.model.ReadingPlan
+import com.example.data.TasbihSavedState
 import com.example.model.TefsirLanguage
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,7 +21,14 @@ data class KhatmFlowBackupData(
     val plan: ReadingPlan?,
     val groupKhatm: GroupKhatmCircle,
     val settings: AppSettings,
-    val simulatedDayOffset: Int
+    val simulatedDayOffset: Int,
+    val readingStreak: ReadingStreakSavedData? = null,
+    val tasbihState: TasbihSavedState? = null,
+    val readingBookmarks: List<ReadingBookmark>? = null,
+    val recentReads: List<RecentReadEntry>? = null,
+    val duaBookmarkIds: Set<String>? = null,
+    val disabledPrayerReminders: Set<String>? = null,
+    val readNotificationIds: Set<String>? = null
 )
 
 /**
@@ -84,7 +92,7 @@ object BackupAndGroupHelper {
 
     fun exportToJson(backup: KhatmFlowBackupData): String {
         val root = JSONObject()
-        root.put("version", 1)
+        root.put("version", 2)
         root.put("simulatedDayOffset", backup.simulatedDayOffset)
 
         val settingsJson = JSONObject().apply {
@@ -149,6 +157,55 @@ object BackupAndGroupHelper {
                 put("pausedAtDateIso", p.pausedAtDateIso ?: "")
             }
             root.put("plan", planJson)
+        }
+
+        backup.readingStreak?.let { streak ->
+            root.put(
+                "readingStreak",
+                JSONObject().apply {
+                    put("completedDatesCsv", ReadingStreakHelper.encodeDatesCsv(streak.completedDatesIso))
+                    put("lastCelebratedDateIso", streak.lastCelebratedDateIso)
+                }
+            )
+        }
+
+        backup.tasbihState?.let { t ->
+            root.put(
+                "tasbihState",
+                JSONObject().apply {
+                    put("phraseIndex", t.phraseIndex)
+                    put("count", t.count)
+                    put("targetCount", t.targetCount)
+                    put("totalSets", t.totalSets)
+                    put("materialCode", t.materialCode)
+                    put("soundEnabled", t.soundEnabled)
+                    put("vibrationEnabled", t.vibrationEnabled)
+                    put("tapToCount", t.tapToCount)
+                    put("volumeDownToCount", t.volumeDownToCount)
+                    put("leftHanded", t.leftHanded)
+                    put("keepScreenOn", t.keepScreenOn)
+                    put("todayTotal", t.todayTotal)
+                    put("todayDateIso", t.todayDateIso)
+                    put("countsByDhikrEncoded", t.countsByDhikrEncoded)
+                    put("targetsByDhikrEncoded", t.targetsByDhikrEncoded)
+                }
+            )
+        }
+
+        backup.readingBookmarks?.let { bookmarks ->
+            root.put("readingBookmarksJson", ReadingBookmarkCodec.encodeBookmarks(bookmarks))
+        }
+        backup.recentReads?.let { recents ->
+            root.put("recentReadsJson", ReadingBookmarkCodec.encodeRecentReads(recents))
+        }
+        backup.duaBookmarkIds?.let { ids ->
+            root.put("duaBookmarkIds", JSONArray(ids.sorted()))
+        }
+        backup.disabledPrayerReminders?.let { keys ->
+            root.put("disabledPrayerReminders", JSONArray(keys.sorted()))
+        }
+        backup.readNotificationIds?.let { ids ->
+            root.put("readNotificationIds", JSONArray(ids.sorted()))
         }
 
         return root.toString()
@@ -256,11 +313,77 @@ object BackupAndGroupHelper {
             null
         }
 
+        val readingStreak = root.optJSONObject("readingStreak")?.let { s ->
+            ReadingStreakSavedData(
+                completedDatesIso = ReadingStreakHelper.decodeDatesCsv(s.optString("completedDatesCsv", "")),
+                lastCelebratedDateIso = s.optString("lastCelebratedDateIso", "")
+            )
+        }
+
+        val tasbihState = root.optJSONObject("tasbihState")?.let { t ->
+            TasbihSavedState(
+                phraseIndex = t.optInt("phraseIndex", 0).coerceAtLeast(0),
+                count = t.optInt("count", 0).coerceAtLeast(0),
+                targetCount = t.optInt("targetCount", 33).coerceAtLeast(0),
+                totalSets = t.optInt("totalSets", 0).coerceAtLeast(0),
+                materialCode = t.optString("materialCode", "kuka_wood").ifBlank { "kuka_wood" },
+                soundEnabled = t.optBoolean("soundEnabled", true),
+                vibrationEnabled = t.optBoolean("vibrationEnabled", true),
+                tapToCount = t.optBoolean("tapToCount", true),
+                volumeDownToCount = t.optBoolean("volumeDownToCount", false),
+                leftHanded = t.optBoolean("leftHanded", false),
+                keepScreenOn = t.optBoolean("keepScreenOn", true),
+                todayTotal = t.optInt("todayTotal", 0).coerceAtLeast(0),
+                todayDateIso = t.optString("todayDateIso", ""),
+                countsByDhikrEncoded = t.optString("countsByDhikrEncoded", ""),
+                targetsByDhikrEncoded = t.optString("targetsByDhikrEncoded", "")
+            )
+        }
+
+        val readingBookmarks = if (root.has("readingBookmarksJson")) {
+            ReadingBookmarkCodec.decodeBookmarks(root.optString("readingBookmarksJson", ""))
+        } else {
+            null
+        }
+        val recentReads = if (root.has("recentReadsJson")) {
+            ReadingBookmarkCodec.decodeRecentReads(root.optString("recentReadsJson", ""))
+        } else {
+            null
+        }
+        val duaBookmarkIds = root.optJSONArray("duaBookmarkIds")?.let { arr ->
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i, "").takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+        }
+        val disabledPrayerReminders = root.optJSONArray("disabledPrayerReminders")?.let { arr ->
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i, "").takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+        }
+        val readNotificationIds = root.optJSONArray("readNotificationIds")?.let { arr ->
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i, "").takeIf { it.isNotBlank() }?.let(::add)
+                }
+            }
+        }
+
         KhatmFlowBackupData(
             plan = plan,
             groupKhatm = groupCircle,
             settings = settings,
-            simulatedDayOffset = simulatedOffset
+            simulatedDayOffset = simulatedOffset,
+            readingStreak = readingStreak,
+            tasbihState = tasbihState,
+            readingBookmarks = readingBookmarks,
+            recentReads = recentReads,
+            duaBookmarkIds = duaBookmarkIds,
+            disabledPrayerReminders = disabledPrayerReminders,
+            readNotificationIds = readNotificationIds
         )
     }
 }

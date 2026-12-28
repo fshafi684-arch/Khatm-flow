@@ -43,8 +43,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,7 +70,37 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.LocalKhatmDarkTheme
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/**
+ * Soft luminous pastel aura stops inspired by the floating Upgrade pill halo:
+ * sky blue on the left/bottom-left, gentle lavender/coral and warm amber across
+ * the top edge, and fresh mint/aqua wrapping the right/bottom-right edge.
+ */
+private object NavAmbientGlowColors {
+    val SoftMint = Color(0xFF7FD995)
+    val SoftAqua = Color(0xFF6CD6BE)
+    val SoftSkyCyan = Color(0xFF66B9F8)
+    val SoftBlue = Color(0xFF629FF8)
+    val SoftLavender = Color(0xFFA8AEF8)
+    val SoftCoral = Color(0xFFF69B86)
+    val SoftAmber = Color(0xFFFBD970)
+    val SoftLimeMint = Color(0xFFBAE28E)
+    val CrispWhiteSurface = Color(0xFFFFFFFF)
+
+    fun sweepStops(alpha: Float): Array<Pair<Float, Color>> = arrayOf(
+        0.00f to SoftMint.copy(alpha = alpha),
+        0.14f to SoftAqua.copy(alpha = alpha),
+        0.30f to SoftSkyCyan.copy(alpha = alpha),
+        0.50f to SoftBlue.copy(alpha = alpha),
+        0.62f to SoftLavender.copy(alpha = alpha),
+        0.72f to SoftCoral.copy(alpha = alpha),
+        0.83f to SoftAmber.copy(alpha = alpha),
+        0.94f to SoftLimeMint.copy(alpha = alpha),
+        1.00f to SoftMint.copy(alpha = alpha)
+    )
+}
 
 /**
  * Navigation destination entry rendered by [CurvedFloatingBottomBar].
@@ -100,15 +133,19 @@ fun CurvedFloatingBottomBar(
     val isRtl = layoutDirection == LayoutDirection.Rtl
     val density = LocalDensity.current
 
-    val barBaseColor = if (isDark) MaterialTheme.colorScheme.surface else Color.White
-    val barColor = barBaseColor.copy(alpha = if (isDark) 0.78f else 0.80f)
-    val bubbleFillColor = barBaseColor.copy(alpha = if (isDark) 0.88f else 0.90f)
+    val barBaseColor = if (isDark) MaterialTheme.colorScheme.surface else NavAmbientGlowColors.CrispWhiteSurface
+    val barColor = barBaseColor.copy(alpha = if (isDark) 0.86f else 0.90f)
+    val bubbleFillColor = barBaseColor.copy(alpha = if (isDark) 0.92f else 0.95f)
     val ringColor = MaterialTheme.colorScheme.primary
     val activeIconColor = MaterialTheme.colorScheme.primary
     val activeBadgeFill = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f)
     val activeLabelColor = MaterialTheme.colorScheme.onSurface
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.42f else 0.20f)
+    val borderColor = if (isDark) {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+    } else {
+        NavAmbientGlowColors.CrispWhiteSurface.copy(alpha = 0.88f)
+    }
 
     // Spring-animated active slot index for smooth notch & circle travel
     val animatedIndex by animateFloatAsState(
@@ -121,13 +158,13 @@ fun CurvedFloatingBottomBar(
     )
 
     // Layout geometry
-    val outerHorizontalMargin = 10.dp
+    val outerHorizontalMargin = 12.dp
     val innerHorizontalPadding = 6.dp
     val barHeight = 64.dp
     val circleDiameter = 50.dp
     val circleOverhang = 24.dp // space reserved above the bar top edge for the floating circle
     val totalHeight = barHeight + circleOverhang
-    val cornerRadiusDp = 22.dp
+    val cornerRadiusDp = 24.dp
     val notchHalfWidthDp = 34.dp
     val notchDepthDp = 28.dp
     val ringStrokeDp = 3.2.dp
@@ -137,7 +174,7 @@ fun CurvedFloatingBottomBar(
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(horizontal = outerHorizontalMargin)
-            .padding(bottom = 8.dp)
+            .padding(bottom = 10.dp)
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -166,7 +203,10 @@ fun CurvedFloatingBottomBar(
                 max(totalWidthPx - cornerPx - 8f, totalWidthPx / 2f)
             )
 
-            // 1. Clean translucent curved notched bar surface (no muddy dark shadow band behind it)
+            val glowCenter = Offset(x = totalWidthPx / 2f, y = barTopPx + barHeightPx / 2f)
+            val bubbleCenter = Offset(x = centerX, y = barTopPx - circleCenterOffsetY)
+
+            // 1. Luminous soft rainbow halo & crisp translucent pill surface (Upgrade-button style)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val barPath = buildCurvedNotchBarPath(
                     width = size.width,
@@ -178,10 +218,51 @@ fun CurvedFloatingBottomBar(
                     notchDepth = notchDepthPx
                 )
 
-                // Translucent notched bar fill
+                // Multi-ring feathered ambient aura wrapping the entire curved bar silhouette
+                val maxGlowWidthPx = 28.dp.toPx()
+                val minGlowWidthPx = 3.dp.toPx()
+                val haloLayers = 12
+                val peakAlpha = if (isDark) 0.105f else 0.135f
+                for (i in 0 until haloLayers) {
+                    val t = i.toFloat() / (haloLayers - 1).toFloat() // 0 (outer) -> 1 (inner)
+                    val strokeWidth = maxGlowWidthPx + (minGlowWidthPx - maxGlowWidthPx) * t
+                    val layerAlpha = peakAlpha * (0.20f + 0.80f * t.pow(1.9f))
+                    val sweepBrush = Brush.sweepGradient(
+                        colorStops = NavAmbientGlowColors.sweepStops(layerAlpha),
+                        center = glowCenter
+                    )
+                    drawPath(
+                        path = barPath,
+                        brush = sweepBrush,
+                        style = Stroke(
+                            width = strokeWidth,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+
+                // Soft matching ambient halo around the elevated active bubble so it blends cleanly
+                val bubbleHaloBrush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to NavAmbientGlowColors.SoftAmber.copy(alpha = if (isDark) 0.18f else 0.22f),
+                        0.55f to NavAmbientGlowColors.SoftCoral.copy(alpha = if (isDark) 0.11f else 0.14f),
+                        0.78f to NavAmbientGlowColors.SoftBlue.copy(alpha = if (isDark) 0.06f else 0.08f),
+                        1.00f to Color.Transparent
+                    ),
+                    center = bubbleCenter,
+                    radius = circleRadiusPx + 14.dp.toPx()
+                )
+                drawCircle(
+                    brush = bubbleHaloBrush,
+                    radius = circleRadiusPx + 14.dp.toPx(),
+                    center = bubbleCenter
+                )
+
+                // Crisp translucent pill fill sitting cleanly above the rainbow glow
                 drawPath(path = barPath, color = barColor)
 
-                // Crisp subtle border stroke
+                // Delicate luminous rim stroke
                 drawPath(
                     path = barPath,
                     color = borderColor,

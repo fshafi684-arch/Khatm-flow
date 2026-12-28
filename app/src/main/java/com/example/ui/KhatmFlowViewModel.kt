@@ -167,48 +167,55 @@ class KhatmFlowViewModel(
     private val _quranIndex = MutableStateFlow<BundledQuranIndex?>(null)
     val quranIndex: StateFlow<BundledQuranIndex?> = _quranIndex.asStateFlow()
 
+    private val _tasbihLoaded = MutableStateFlow(false)
+    val tasbihLoaded: StateFlow<Boolean> = _tasbihLoaded.asStateFlow()
+
     val tefsirState: StateFlow<TefsirStoreState> = tefsirRepository.state
     val readNotificationIds: StateFlow<Set<String>> = repository.readNotificationIdsFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Eagerly,
             initialValue = emptySet()
         )
     val readingBookmarks: StateFlow<List<ReadingBookmark>> = repository.readingBookmarksFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Eagerly,
             initialValue = emptyList()
         )
     val recentReads: StateFlow<List<RecentReadEntry>> = repository.recentReadsFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Eagerly,
             initialValue = emptyList()
         )
     val duaBookmarkIds: StateFlow<Set<String>> = repository.duaBookmarkIdsFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Eagerly,
             initialValue = emptySet()
         )
     val tasbihState: StateFlow<TasbihSavedState> = repository.tasbihStateFlow
+        .map { state ->
+            _tasbihLoaded.value = true
+            state
+        }
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Eagerly,
             initialValue = TasbihSavedState()
         )
     val disabledPrayerReminders: StateFlow<Set<String>> = repository.disabledPrayerRemindersFlow
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Eagerly,
             initialValue = emptySet()
         )
     val readingStreakSaved: StateFlow<com.example.domain.ReadingStreakSavedData> =
         repository.readingStreakFlow
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000),
+                started = SharingStarted.Eagerly,
                 initialValue = com.example.domain.ReadingStreakSavedData()
             )
     private val _streakCelebrationEvent =
@@ -525,7 +532,7 @@ class KhatmFlowViewModel(
         val wasComplete = com.example.domain.ReadingStreakHelper.isDailyGoalCompleted(previousPlan, prevSummary)
         val isComplete = com.example.domain.ReadingStreakHelper.isDailyGoalCompleted(updatedPlan, nextSummary)
 
-        val currentStreakData = readingStreakSaved.value
+        val currentStreakData = repository.readingStreakFlow.first()
         val prevStreakSummary = com.example.domain.ReadingStreakHelper.calculateSummary(
             completedDatesIso = currentStreakData.completedDatesIso,
             effectiveDateIso = effectiveDateIso,
@@ -760,17 +767,17 @@ class KhatmFlowViewModel(
     }
 
     fun markNotificationRead(id: String) {
-        val current = readNotificationIds.value
-        if (id in current) return
         viewModelScope.launch {
+            val current = repository.readNotificationIdsFlow.first()
+            if (id in current) return@launch
             repository.saveReadNotificationIds(current + id)
         }
     }
 
     fun markAllNotificationsRead(allIds: List<String>) {
-        val merged = readNotificationIds.value + allIds
         viewModelScope.launch {
-            repository.saveReadNotificationIds(merged)
+            val current = repository.readNotificationIdsFlow.first()
+            repository.saveReadNotificationIds(current + allIds)
         }
     }
 
@@ -1203,35 +1210,35 @@ class KhatmFlowViewModel(
             else -> "$surahName • p. $safePage"
         }
 
-        val currentList = readingBookmarks.value
-        val existingExact = currentList.firstOrNull { it.id == bookmarkId && it.madaniPage == safePage }
-        val updated = if (existingExact != null) {
-            onRemoved?.invoke()
-            currentList.filterNot { it.id == bookmarkId }
-        } else {
-            onSaved?.invoke()
-            listOf(
-                ReadingBookmark(
-                    id = bookmarkId,
-                    label = label,
-                    prayerSlot = activeSlot,
-                    madaniPage = safePage,
-                    displayPage = safePage,
-                    surahNumber = surahNumber,
-                    ayahNumber = ayahNumber,
-                    updatedAtMillis = System.currentTimeMillis()
-                )
-            ) + currentList.filterNot { it.id == bookmarkId }
-        }
         viewModelScope.launch {
+            val currentList = repository.readingBookmarksFlow.first()
+            val existingExact = currentList.firstOrNull { it.id == bookmarkId && it.madaniPage == safePage }
+            val updated = if (existingExact != null) {
+                onRemoved?.invoke()
+                currentList.filterNot { it.id == bookmarkId }
+            } else {
+                onSaved?.invoke()
+                listOf(
+                    ReadingBookmark(
+                        id = bookmarkId,
+                        label = label,
+                        prayerSlot = activeSlot,
+                        madaniPage = safePage,
+                        displayPage = safePage,
+                        surahNumber = surahNumber,
+                        ayahNumber = ayahNumber,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                ) + currentList.filterNot { it.id == bookmarkId }
+            }
             repository.saveReadingBookmarks(updated)
         }
     }
 
     fun removeReadingBookmark(id: String) {
-        val updated = readingBookmarks.value.filterNot { it.id == id }
         viewModelScope.launch {
-            repository.saveReadingBookmarks(updated)
+            val currentList = repository.readingBookmarksFlow.first()
+            repository.saveReadingBookmarks(currentList.filterNot { it.id == id })
         }
     }
 
@@ -1258,19 +1265,19 @@ class KhatmFlowViewModel(
         val surahNum = _quranIndex.value?.surahsOnPage(safePage)?.firstOrNull() ?: return
         val surahName = QuranSpotCheckCatalog.surahs
             .firstOrNull { it.number == surahNum }?.englishName ?: "Surah $surahNum"
-        val current = recentReads.value
-        if (current.firstOrNull()?.surahNumber == surahNum && current.firstOrNull()?.madaniPage == safePage) return
-        val updated = (listOf(RecentReadEntry(safePage, surahNum, surahName, System.currentTimeMillis())) +
-            current.filterNot { it.surahNumber == surahNum }).take(8)
         viewModelScope.launch {
+            val current = repository.recentReadsFlow.first()
+            if (current.firstOrNull()?.surahNumber == surahNum && current.firstOrNull()?.madaniPage == safePage) return@launch
+            val updated = (listOf(RecentReadEntry(safePage, surahNum, surahName, System.currentTimeMillis())) +
+                current.filterNot { it.surahNumber == surahNum }).take(8)
             repository.saveRecentReads(updated)
         }
     }
 
     fun toggleDuaBookmark(duaId: String) {
-        val current = duaBookmarkIds.value
-        val updated = if (duaId in current) current - duaId else current + duaId
         viewModelScope.launch {
+            val current = repository.duaBookmarkIdsFlow.first()
+            val updated = if (duaId in current) current - duaId else current + duaId
             repository.saveDuaBookmarkIds(updated)
         }
     }
@@ -1282,9 +1289,9 @@ class KhatmFlowViewModel(
     }
 
     fun togglePrayerReminderEnabled(prayerKey: String, enabled: Boolean) {
-        val current = disabledPrayerReminders.value
-        val updated = if (enabled) current - prayerKey else current + prayerKey
         viewModelScope.launch {
+            val current = repository.disabledPrayerRemindersFlow.first()
+            val updated = if (enabled) current - prayerKey else current + prayerKey
             repository.saveDisabledPrayerReminders(updated)
             if (enabled && !uiState.value.settings.fiveDailyRemindersEnabled && prayerKey != "SUNRISE") {
                 val updatedSettings = uiState.value.settings.copy(
@@ -1502,14 +1509,28 @@ class KhatmFlowViewModel(
                 plan = state.plan,
                 groupKhatm = state.groupKhatm,
                 settings = state.settings,
-                simulatedDayOffset = state.simulatedDayOffset
+                simulatedDayOffset = state.simulatedDayOffset,
+                readingStreak = readingStreakSaved.value,
+                tasbihState = tasbihState.value,
+                readingBookmarks = readingBookmarks.value,
+                recentReads = recentReads.value,
+                duaBookmarkIds = duaBookmarkIds.value,
+                disabledPrayerReminders = disabledPrayerReminders.value,
+                readNotificationIds = readNotificationIds.value
             )
         } else {
             KhatmFlowBackupData(
                 plan = null,
                 groupKhatm = BackupAndGroupHelper.defaultSampleGroupCircle(),
                 settings = uiState.value.settings,
-                simulatedDayOffset = 0
+                simulatedDayOffset = 0,
+                readingStreak = readingStreakSaved.value,
+                tasbihState = tasbihState.value,
+                readingBookmarks = readingBookmarks.value,
+                recentReads = recentReads.value,
+                duaBookmarkIds = duaBookmarkIds.value,
+                disabledPrayerReminders = disabledPrayerReminders.value,
+                readNotificationIds = readNotificationIds.value
             )
         }
         return BackupAndGroupHelper.exportToJson(backup)

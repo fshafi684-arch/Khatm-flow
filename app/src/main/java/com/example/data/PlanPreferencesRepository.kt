@@ -2,10 +2,12 @@ package com.example.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -40,7 +42,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.khatmFlowDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "khatmflow_plan_prefs"
+    name = "khatmflow_plan_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler(
+        produceNewData = { emptyPreferences() }
+    )
 )
 
 data class PersistedPlanState(
@@ -429,7 +434,7 @@ class PlanPreferencesRepository(private val context: Context) {
 
     suspend fun restoreFullBackup(backup: KhatmFlowBackupData) {
         context.khatmFlowDataStore.edit { prefs ->
-            prefs.clear()
+            // Merge safely instead of prefs.clear() so older backups never wipe Tasbih, streaks, or bookmarks.
             writeSettingsToPrefs(prefs, backup.settings)
             prefs[Keys.SIMULATED_DAY_OFFSET] = backup.simulatedDayOffset.coerceAtLeast(0)
             prefs[Keys.GROUP_KHATM_JSON] = encodeGroupCircle(backup.groupKhatm)
@@ -437,6 +442,43 @@ class PlanPreferencesRepository(private val context: Context) {
                 writePlanToPrefs(prefs, backup.plan)
             } else {
                 prefs[Keys.HAS_PLAN] = false
+            }
+            backup.readingStreak?.let { streak ->
+                prefs[Keys.READING_STREAK_DATES_CSV] =
+                    com.example.domain.ReadingStreakHelper.encodeDatesCsv(streak.completedDatesIso)
+                prefs[Keys.READING_STREAK_LAST_CELEBRATED] = streak.lastCelebratedDateIso
+            }
+            backup.tasbihState?.let { state ->
+                prefs[Keys.TASBIH_PHRASE_INDEX] = state.phraseIndex.coerceAtLeast(0)
+                prefs[Keys.TASBIH_COUNT] = state.count.coerceAtLeast(0)
+                prefs[Keys.TASBIH_TARGET_COUNT] = state.targetCount.coerceAtLeast(0)
+                prefs[Keys.TASBIH_TOTAL_SETS] = state.totalSets.coerceAtLeast(0)
+                prefs[Keys.TASBIH_MATERIAL_CODE] = state.materialCode
+                prefs[Keys.TASBIH_SOUND_ENABLED] = state.soundEnabled
+                prefs[Keys.TASBIH_VIBRATION_ENABLED] = state.vibrationEnabled
+                prefs[Keys.TASBIH_TAP_TO_COUNT] = state.tapToCount
+                prefs[Keys.TASBIH_VOLUME_DOWN_COUNT] = state.volumeDownToCount
+                prefs[Keys.TASBIH_LEFT_HANDED] = state.leftHanded
+                prefs[Keys.TASBIH_KEEP_SCREEN_ON] = state.keepScreenOn
+                prefs[Keys.TASBIH_TODAY_TOTAL] = state.todayTotal.coerceAtLeast(0)
+                prefs[Keys.TASBIH_TODAY_DATE_ISO] = state.todayDateIso
+                prefs[Keys.TASBIH_COUNTS_BY_DHIKR] = state.countsByDhikrEncoded
+                prefs[Keys.TASBIH_TARGETS_BY_DHIKR] = state.targetsByDhikrEncoded
+            }
+            backup.readingBookmarks?.let { bookmarks ->
+                prefs[Keys.READING_BOOKMARKS_JSON] = ReadingBookmarkCodec.encodeBookmarks(bookmarks)
+            }
+            backup.recentReads?.let { recents ->
+                prefs[Keys.RECENT_READS_JSON] = ReadingBookmarkCodec.encodeRecentReads(recents)
+            }
+            backup.duaBookmarkIds?.let { ids ->
+                prefs[Keys.DUA_BOOKMARK_IDS] = ids.sorted().joinToString(",")
+            }
+            backup.disabledPrayerReminders?.let { keys ->
+                prefs[Keys.DISABLED_PRAYER_REMINDERS] = keys.sorted().joinToString(",")
+            }
+            backup.readNotificationIds?.let { ids ->
+                prefs[Keys.READ_NOTIFICATION_IDS] = ids.sorted().joinToString(",")
             }
         }
     }

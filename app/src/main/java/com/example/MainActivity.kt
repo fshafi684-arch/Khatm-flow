@@ -140,6 +140,7 @@ class MainActivity : ComponentActivity() {
             val recentReads by viewModel.recentReads.collectAsStateWithLifecycle()
             val duaBookmarkIds by viewModel.duaBookmarkIds.collectAsStateWithLifecycle()
             val tasbihState by viewModel.tasbihState.collectAsStateWithLifecycle()
+            val tasbihLoaded by viewModel.tasbihLoaded.collectAsStateWithLifecycle()
             val readingStreakSaved by viewModel.readingStreakSaved.collectAsStateWithLifecycle()
             val streakCelebrationEvent by viewModel.streakCelebrationEvent.collectAsStateWithLifecycle()
             val disabledPrayerReminders by viewModel.disabledPrayerReminders.collectAsStateWithLifecycle()
@@ -877,7 +878,8 @@ class MainActivity : ComponentActivity() {
                         language = activeLanguage,
                         savedState = tasbihState,
                         onUpdateState = viewModel::updateTasbihState,
-                        onDismiss = { showTasbih = false }
+                        onDismiss = { showTasbih = false },
+                        isLoaded = tasbihLoaded
                     )
                 }
 

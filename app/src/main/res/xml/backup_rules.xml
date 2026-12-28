@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <include domain="file" path="datastore/" />
+    <include domain="file" path="datastore" />
+    <include domain="file" path="datastore/khatmflow_plan_prefs.preferences_pb" />
     <include domain="sharedpref" path="." />
 </full-backup-content>

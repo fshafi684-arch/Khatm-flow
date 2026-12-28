@@ -124,7 +124,8 @@ fun TasbihCounterScreen(
     language: AppLanguage,
     savedState: TasbihSavedState,
     onUpdateState: (TasbihSavedState) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isLoaded: Boolean = true
 ) {
     BackHandler(onBack = onDismiss)
 
@@ -170,6 +171,8 @@ fun TasbihCounterScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
+    // Track whether saved DataStore progress has been hydrated so a cold open never overwrites it with zeros
+    var hydrated by remember { mutableStateOf(isLoaded) }
     val activeItem = TasbihDhikrCatalog.byIndex(selectedIndex)
     val effectiveTarget = targetsByDhikr[activeItem.id] ?: activeItem.totalTarget
     val currentRawCount = (countsByDhikr[activeItem.id] ?: 0).let {
@@ -178,6 +181,35 @@ fun TasbihCounterScreen(
     // Physical slot index on the strand (includes non-counting start/end IMAME and flat DISK_DIVIDER slots!)
     var strandPos by remember {
         mutableIntStateOf(TasbihStrandEngine.countingBeadsToSlot(currentRawCount, effectiveTarget))
+    }
+    LaunchedEffect(isLoaded, savedState) {
+        if (!hydrated && isLoaded) {
+            material = TasbihMaterial.fromCode(savedState.materialCode)
+            soundEnabled = savedState.soundEnabled
+            vibrationEnabled = savedState.vibrationEnabled
+            tapToCount = savedState.tapToCount
+            volumeDownToCount = savedState.volumeDownToCount
+            leftHanded = savedState.leftHanded
+            keepScreenOn = savedState.keepScreenOn
+            val loadedIndex = savedState.phraseIndex.coerceIn(0, TasbihDhikrCatalog.items.lastIndex)
+            selectedIndex = loadedIndex
+            countsByDhikr.clear()
+            countsByDhikr.putAll(TasbihStrandEngine.decodeCountsMap(savedState.countsByDhikrEncoded))
+            val loadedItem = TasbihDhikrCatalog.byIndex(loadedIndex)
+            if (countsByDhikr.isEmpty() && savedState.count > 0) {
+                countsByDhikr[loadedItem.id] = savedState.count
+            }
+            targetsByDhikr.clear()
+            targetsByDhikr.putAll(TasbihStrandEngine.decodeTargetsMap(savedState.targetsByDhikrEncoded))
+            todayTotal = if (savedState.todayDateIso == todayIso) savedState.todayTotal else 0
+            totalSets = savedState.totalSets
+            val loadedTarget = targetsByDhikr[loadedItem.id] ?: loadedItem.totalTarget
+            val loadedCount = (countsByDhikr[loadedItem.id] ?: 0).let {
+                if (loadedTarget > 0) it.coerceIn(0, loadedTarget) else it.coerceAtLeast(0)
+            }
+            strandPos = TasbihStrandEngine.countingBeadsToSlot(loadedCount, loadedTarget)
+            hydrated = true
+        }
     }
     val displayState = TasbihStrandEngine.displayState(
         item = activeItem,
@@ -243,6 +275,7 @@ fun TasbihCounterScreen(
     }
 
     fun persist() {
+        if (!hydrated) return
         val active = TasbihDhikrCatalog.byIndex(selectedIndex)
         val activeTarget = targetsByDhikr[active.id] ?: active.totalTarget
         onUpdateState(
