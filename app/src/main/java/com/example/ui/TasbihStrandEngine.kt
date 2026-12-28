@@ -572,7 +572,8 @@ internal object TasbihStrandEngine {
         endImameSlot(totalTarget) ?: Int.MAX_VALUE
 
     fun pieceAtSlot(slot: Int, totalTarget: Int): StrandPiece {
-        if (slot <= 0) return StrandPiece.IMAME
+        if (slot == 0) return StrandPiece.IMAME
+        if (slot < 0) return StrandPiece.BEAD
         val endSlot = endImameSlot(totalTarget)
         if (endSlot != null && slot == endSlot) return StrandPiece.IMAME
         if (endSlot != null && slot > endSlot) return StrandPiece.BEAD
@@ -621,14 +622,15 @@ internal object TasbihStrandEngine {
 
     /**
      * Lower (pulled) stack ordered TOP -> DOWN starting at [strandPos].
-     * Stops naturally at slot 0 (pointed starter IMAME appears ONLY at the very start of the dhikr).
+     * Continues rendering round loop beads behind the pointed starter imame (slots < 0)
+     * so there is never an empty void behind the start or end imame.
      */
     fun lowerStackBySlot(strandPos: Int, totalTarget: Int, maxVisible: Int = 7): List<StrandPiece> {
         val result = mutableListOf<StrandPiece>()
         var s = strandPos.coerceAtLeast(0)
         val endSlot = endImameSlot(totalTarget)
         if (endSlot != null && s > endSlot) s = endSlot
-        while (result.size < maxVisible && s >= 0) {
+        while (result.size < maxVisible) {
             result.add(pieceAtSlot(s, totalTarget))
             s -= 1
         }
@@ -637,14 +639,13 @@ internal object TasbihStrandEngine {
 
     /**
      * Upper (waiting) stack ordered BOTTOM -> UP starting directly above the exposed cord gap ([strandPos] + 1).
-     * Stops naturally at [endImameSlot] (pointed end IMAME appears ONLY at the very end of the dhikr).
+     * Continues rendering round loop beads beyond the ending imame (slots > endSlot)
+     * so the strand always looks like a real closed tasbih loop.
      */
     fun upperStackBySlot(strandPos: Int, totalTarget: Int, maxVisible: Int = 7): List<StrandPiece> {
         val result = mutableListOf<StrandPiece>()
-        val endSlot = endImameSlot(totalTarget)
         var s = strandPos.coerceAtLeast(0) + 1
         while (result.size < maxVisible) {
-            if (endSlot != null && s > endSlot) break
             result.add(pieceAtSlot(s, totalTarget))
             s += 1
         }

@@ -400,7 +400,7 @@ fun DashboardScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             summary.prayerAssignments.forEach { assignment ->
                                 val rawTime = prayerTimes.timings24h[assignment.slot]
-                                val formattedTime = rawTime?.let(PrayerTimesHelper::formatTo12Hour)
+                                val formattedTime = rawTime?.let(PrayerTimesHelper::formatTo12HourNoPeriod)
                                 val isNextUpcoming = !summary.isPaused &&
                                     !assignment.isCompleted &&
                                     assignment.slot == nextUpcomingPrayer &&
@@ -549,7 +549,7 @@ fun DashboardScreen(
                 onResetSimulatedDate = onResetSimulatedDate
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(108.dp))
             } // end inner padded Column
         }
     }

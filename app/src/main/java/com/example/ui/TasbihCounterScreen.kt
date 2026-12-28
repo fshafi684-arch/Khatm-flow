@@ -437,26 +437,59 @@ fun TasbihCounterScreen(
         persist()
     }
 
-    fun triggerStackImpact(toLower: Boolean) {
-        scope.launch {
-            if (toLower) {
-                lowerImpactPx.snapTo(9f)
-                lowerImpactPx.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 780f))
-            } else {
-                upperImpactPx.snapTo(-9f)
-                upperImpactPx.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 780f))
-            }
+    fun pieceStepPxForCurrentMaterial(piece: StrandPiece): Float {
+        val w = canvasWidthPx.coerceAtLeast(200f)
+        val beadW = (w * if (material == TasbihMaterial.AMBER) 0.220f else 0.238f).coerceAtLeast(8f)
+        val beadH = (beadW * material.beadHeightToWidth).coerceAtLeast(8f)
+        val divW = (w * 0.274f).coerceAtLeast(12f)
+        val divH = (divW * material.dividerHeightToWidth).coerceAtLeast(6f)
+        val imameW = (w * 0.248f).coerceAtLeast(8f)
+        val imameH = (imameW * material.imameHeightToWidth).coerceAtLeast(16f)
+        return when (piece) {
+            StrandPiece.BEAD -> beadH * 1.022f
+            StrandPiece.DISK_DIVIDER -> divH * 1.08f
+            StrandPiece.IMAME -> imameH * 0.99f
         }
     }
 
-    fun triggerSourceSettle(fromUpper: Boolean) {
+    /**
+     * Phase 2 (after contact):
+     * - The newly docked bead AND the touched stack move together from contact position
+     *   down/up into the exact resting place of the touched bead (zero jump!).
+     * - The remaining trailing beads on the source side finish gliding smoothly into the
+     *   exact starting place of the dragged bead.
+     */
+    fun triggerFollowAndCarry(toLower: Boolean, movedPiece: StrandPiece) {
+        val stepPx = pieceStepPxForCurrentMaterial(movedPiece)
+        val remainingFollowPx = stepPx * 0.22f
         scope.launch {
-            if (fromUpper) {
-                upperSettlePx.snapTo(-28f)
-                upperSettlePx.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 520f))
+            if (toLower) {
+                lowerImpactPx.snapTo(-stepPx)
+                lowerImpactPx.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 430f)
+                )
             } else {
-                lowerSettlePx.snapTo(28f)
-                lowerSettlePx.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 520f))
+                upperImpactPx.snapTo(stepPx)
+                upperImpactPx.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 430f)
+                )
+            }
+        }
+        scope.launch {
+            if (toLower) {
+                upperSettlePx.snapTo(-remainingFollowPx)
+                upperSettlePx.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
+                )
+            } else {
+                lowerSettlePx.snapTo(remainingFollowPx)
+                lowerSettlePx.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
+                )
             }
         }
     }
@@ -471,25 +504,25 @@ fun TasbihCounterScreen(
         if (activeTapJob?.isActive == true) {
             activeTapJob?.cancel()
             activeDragDir = 0
+            val pendingPiece = TasbihStrandEngine.pieceAtSlot(strandPos + 1, target)
             stepStrandByOne(1)
-            triggerStackImpact(toLower = true)
-            triggerSourceSettle(fromUpper = true)
+            triggerFollowAndCarry(toLower = true, movedPiece = pendingPiece)
         }
 
         if (strandPos >= maxSlot) return
 
         activeTapJob = scope.launch {
+            val movingPiece = TasbihStrandEngine.pieceAtSlot(strandPos + 1, target)
             activeDragDir = 1
             activeProgress.snapTo(0f)
             activeProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 128, easing = FastOutLinearInEasing)
+                animationSpec = tween(durationMillis = 155, easing = FastOutLinearInEasing)
             )
             activeDragDir = 0
             activeProgress.snapTo(0f)
             stepStrandByOne(1)
-            triggerStackImpact(toLower = true)
-            triggerSourceSettle(fromUpper = true)
+            triggerFollowAndCarry(toLower = true, movedPiece = movingPiece)
         }
     }
 
@@ -571,32 +604,32 @@ fun TasbihCounterScreen(
                             val prog = (dragOffsetPx / travelDist).coerceIn(0f, 1.0f)
                             scope.launch { activeProgress.snapTo(prog) }
 
-                            // Bead collided with lower stack -> dock it and lock until finger lifts!
+                            // Bead collided with lower stack -> dock it, push lower stack down together, and lock until finger lifts!
                             if (dragOffsetPx >= travelDist) {
                                 committedInThisDrag = true
                                 dragDir = 0
                                 activeDragDir = 0
                                 dragOffsetPx = 0f
+                                val movedPiece = TasbihStrandEngine.pieceAtSlot(pos + 1, latestTarget)
                                 scope.launch { activeProgress.snapTo(0f) }
                                 latestStepOne(1)
-                                triggerStackImpact(toLower = true)
-                                triggerSourceSettle(fromUpper = true)
+                                triggerFollowAndCarry(toLower = true, movedPiece = movedPiece)
                             }
                         } else if (dragDir == -1) {
                             dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(-travelDist, 0f)
                             val prog = (-dragOffsetPx / travelDist).coerceIn(0f, 1.0f)
                             scope.launch { activeProgress.snapTo(prog) }
 
-                            // Bead collided back into upper stack -> dock it and lock until finger lifts!
+                            // Bead collided back into upper stack -> dock it, push upper stack up together, and lock until finger lifts!
                             if (-dragOffsetPx >= travelDist) {
                                 committedInThisDrag = true
                                 dragDir = 0
                                 activeDragDir = 0
                                 dragOffsetPx = 0f
+                                val movedPiece = TasbihStrandEngine.pieceAtSlot(pos, latestTarget)
                                 scope.launch { activeProgress.snapTo(0f) }
                                 latestStepOne(-1)
-                                triggerStackImpact(toLower = false)
-                                triggerSourceSettle(fromUpper = false)
+                                triggerFollowAndCarry(toLower = false, movedPiece = movedPiece)
                             }
                         }
                     },
@@ -610,6 +643,8 @@ fun TasbihCounterScreen(
                         val velY = velocityTracker.calculateVelocity().y
                         val currentProg = activeProgress.value
                         val finishingDir = dragDir
+                        val pos = latestStrandPos
+                        val target = latestTarget
                         dragDir = 0
                         dragOffsetPx = 0f
 
@@ -617,12 +652,12 @@ fun TasbihCounterScreen(
                             val shouldCommit = currentProg >= 0.42f || velY > 750f
                             scope.launch {
                                 if (shouldCommit) {
-                                    activeProgress.animateTo(1f, tween(95, easing = FastOutLinearInEasing))
+                                    val movedPiece = TasbihStrandEngine.pieceAtSlot(pos + 1, target)
+                                    activeProgress.animateTo(1f, tween(105, easing = FastOutLinearInEasing))
                                     activeDragDir = 0
                                     activeProgress.snapTo(0f)
                                     latestStepOne(1)
-                                    triggerStackImpact(toLower = true)
-                                    triggerSourceSettle(fromUpper = true)
+                                    triggerFollowAndCarry(toLower = true, movedPiece = movedPiece)
                                 } else {
                                     activeProgress.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 540f))
                                     activeDragDir = 0
@@ -632,12 +667,12 @@ fun TasbihCounterScreen(
                             val shouldCommit = currentProg >= 0.42f || velY < -750f
                             scope.launch {
                                 if (shouldCommit) {
-                                    activeProgress.animateTo(1f, tween(95, easing = FastOutLinearInEasing))
+                                    val movedPiece = TasbihStrandEngine.pieceAtSlot(pos, target)
+                                    activeProgress.animateTo(1f, tween(105, easing = FastOutLinearInEasing))
                                     activeDragDir = 0
                                     activeProgress.snapTo(0f)
                                     latestStepOne(-1)
-                                    triggerStackImpact(toLower = false)
-                                    triggerSourceSettle(fromUpper = false)
+                                    triggerFollowAndCarry(toLower = false, movedPiece = movedPiece)
                                 } else {
                                     activeProgress.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 540f))
                                     activeDragDir = 0
@@ -768,9 +803,22 @@ fun TasbihCounterScreen(
                 maxVisible = 7
             )
 
-            // Draw resting LOWER stack (skip index 0 when dragging it upward!)
+            // Follow progress: trailing beads gently lag behind the dragged bead and glide to fill its spot!
+            val followCurve = ((prog - 0.08f) / 0.92f).coerceIn(0f, 1f) * 0.78f
+            val upperFollowShift = if (dragDir == 1 && upperStack.isNotEmpty()) {
+                pieceStepGap(upperStack.first()) * followCurve
+            } else {
+                0f
+            }
+            val lowerFollowShift = if (dragDir == -1 && lowerStack.isNotEmpty()) {
+                -pieceStepGap(lowerStack.first()) * followCurve
+            } else {
+                0f
+            }
+
+            // Draw LOWER stack (skip index 0 when dragging it upward; trailing beads follow upward behind it!)
             val lowerSkipFirst = dragDir == -1 && lowerStack.isNotEmpty()
-            var lowerCursorY = gapBottomY + lowerImpactPx.value + lowerSettlePx.value + cascadeOffset
+            var lowerCursorY = gapBottomY + lowerImpactPx.value + lowerSettlePx.value + cascadeOffset + lowerFollowShift
             lowerStack.forEachIndexed { idx, piece ->
                 val ph = pieceHeight(piece)
                 val pw = pieceWidth(piece)
@@ -787,9 +835,9 @@ fun TasbihCounterScreen(
                 lowerCursorY += pieceStepGap(piece)
             }
 
-            // Draw resting UPPER stack (skip index 0 when dragging it downward!)
+            // Draw UPPER stack (skip index 0 when dragging it downward; trailing beads follow downward behind it!)
             val upperSkipFirst = dragDir == 1 && upperStack.isNotEmpty()
-            var upperCursorBottomY = gapTopY + upperImpactPx.value + upperSettlePx.value + cascadeOffset
+            var upperCursorBottomY = gapTopY + upperImpactPx.value + upperSettlePx.value + cascadeOffset + upperFollowShift
             upperStack.forEachIndexed { idx, piece ->
                 val ph = pieceHeight(piece)
                 val pw = pieceWidth(piece)
@@ -807,13 +855,13 @@ fun TasbihCounterScreen(
                 upperCursorBottomY -= pieceStepGap(piece)
             }
 
-            // Draw THE SINGLE DETACHED MOVING BEAD sliding smoothly along the silk cord!
+            // Draw THE SINGLE DETACHED MOVING BEAD sliding smoothly along the silk cord until it touches the opposite stack!
             if (dragDir == 1 && upperStack.isNotEmpty()) {
                 val movingPiece = upperStack.first()
                 val pw = pieceWidth(movingPiece)
                 val ph = pieceHeight(movingPiece)
                 val startTopY = gapTopY - ph
-                val endTopY = gapBottomY - ph * 0.96f
+                val endTopY = gapBottomY - ph
                 val drawTopY = startTopY + (endTopY - startTopY) * prog
                 drawStrandPiece(
                     bitmap = pieceBitmap(movingPiece),
@@ -828,7 +876,7 @@ fun TasbihCounterScreen(
                 val pw = pieceWidth(movingPiece)
                 val ph = pieceHeight(movingPiece)
                 val startTopY = gapBottomY
-                val endTopY = gapTopY - ph * 0.04f
+                val endTopY = gapTopY
                 val drawTopY = startTopY + (endTopY - startTopY) * prog
                 drawStrandPiece(
                     bitmap = pieceBitmap(movingPiece),

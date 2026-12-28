@@ -351,6 +351,11 @@ class PacingCalculatorTest {
         assertEquals("05:18 AM", com.example.domain.PrayerTimesHelper.formatTo12Hour("05:18 (EAT)"))
         assertEquals("12:24 PM", com.example.domain.PrayerTimesHelper.formatTo12Hour("12:24"))
         assertEquals("06:10 PM", com.example.domain.PrayerTimesHelper.formatTo12Hour("18:10"))
+        assertEquals("12:15", com.example.domain.PrayerTimesHelper.formatTo12HourNoPeriod("00:15"))
+        assertEquals("05:18", com.example.domain.PrayerTimesHelper.formatTo12HourNoPeriod("05:18 (EAT)"))
+        assertEquals("12:24", com.example.domain.PrayerTimesHelper.formatTo12HourNoPeriod("12:24"))
+        assertEquals("03:42", com.example.domain.PrayerTimesHelper.formatTo12HourNoPeriod("15:42"))
+        assertEquals("06:10", com.example.domain.PrayerTimesHelper.formatTo12HourNoPeriod("18:10"))
 
         val sampleTimes = com.example.domain.PrayerTimesHelper.fallbackTimingsForPreset(
             com.example.model.CityPreset.ADDIS_ABABA,

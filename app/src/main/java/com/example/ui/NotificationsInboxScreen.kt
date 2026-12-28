@@ -242,9 +242,7 @@ fun NotificationsInboxScreen(
                         PrayerSlot.entries.forEach { slot ->
                             val (hour, minute) = reminderSchedule.getValue(slot)
                             val hhmm = String.format(Locale.US, "%02d:%02d", hour, minute)
-                            val displayTime = PrayerTimesHelper.formatTo12Hour(hhmm)
-                                .replace(" AM", "a")
-                                .replace(" PM", "p")
+                            val displayTime = PrayerTimesHelper.formatTo12HourNoPeriod(hhmm)
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = MaterialTheme.colorScheme.surface,

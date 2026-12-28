@@ -43,10 +43,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -102,13 +100,15 @@ fun CurvedFloatingBottomBar(
     val isRtl = layoutDirection == LayoutDirection.Rtl
     val density = LocalDensity.current
 
-    val barColor = if (isDark) MaterialTheme.colorScheme.surface else Color.White
+    val barBaseColor = if (isDark) MaterialTheme.colorScheme.surface else Color.White
+    val barColor = barBaseColor.copy(alpha = if (isDark) 0.78f else 0.80f)
+    val bubbleFillColor = barBaseColor.copy(alpha = if (isDark) 0.88f else 0.90f)
     val ringColor = MaterialTheme.colorScheme.primary
     val activeIconColor = MaterialTheme.colorScheme.primary
-    val activeBadgeFill = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.20f else 0.14f)
+    val activeBadgeFill = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.14f)
     val activeLabelColor = MaterialTheme.colorScheme.onSurface
     val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.55f else 0.25f)
+    val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.42f else 0.20f)
 
     // Spring-animated active slot index for smooth notch & circle travel
     val animatedIndex by animateFloatAsState(
@@ -166,7 +166,7 @@ fun CurvedFloatingBottomBar(
                 max(totalWidthPx - cornerPx - 8f, totalWidthPx / 2f)
             )
 
-            // 1. Curved notched bar surface with soft multi-layer drop shadow (works on API 24–36+)
+            // 1. Clean translucent curved notched bar surface (no muddy dark shadow band behind it)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val barPath = buildCurvedNotchBarPath(
                     width = size.width,
@@ -178,19 +178,7 @@ fun CurvedFloatingBottomBar(
                     notchDepth = notchDepthPx
                 )
 
-                // Soft ambient shadow beneath the notched rounded card
-                val shadowAlphaBase = if (isDark) 0.42f else 0.14f
-                for (step in 3 downTo 1) {
-                    val strokeW = (step * 4.5f) * density.density
-                    val alpha = shadowAlphaBase / (step + 1.1f)
-                    drawPath(
-                        path = barPath,
-                        color = Color.Black.copy(alpha = alpha),
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-                }
-
-                // Main rounded notched bar fill
+                // Translucent notched bar fill
                 drawPath(path = barPath, color = barColor)
 
                 // Crisp subtle border stroke
@@ -215,14 +203,8 @@ fun CurvedFloatingBottomBar(
                         )
                     }
                     .size(circleDiameter)
-                    .shadow(
-                        elevation = if (isDark) 10.dp else 8.dp,
-                        shape = CircleShape,
-                        ambientColor = ringColor.copy(alpha = 0.25f),
-                        spotColor = ringColor.copy(alpha = 0.35f)
-                    )
                     .clip(CircleShape)
-                    .background(barColor)
+                    .background(bubbleFillColor)
                     .border(width = ringStrokeDp, color = ringColor, shape = CircleShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

@@ -32,6 +32,21 @@ object PrayerTimesHelper {
         return String.format(Locale.US, "%02d:%02d %s", hour12, minute, period)
     }
 
+    /** Formats a 24-hour HH:mm timing into 12-hour hh:mm format without AM/PM text. */
+    fun formatTo12HourNoPeriod(time24h: String): String {
+        val clean = cleanRawTiming(time24h)
+        val parts = clean.split(":")
+        if (parts.size != 2) return time24h
+        val hour24 = parts[0].toIntOrNull() ?: return time24h
+        val minute = parts[1].toIntOrNull() ?: return time24h
+        val hour12 = when {
+            hour24 == 0 -> 12
+            hour24 > 12 -> hour24 - 12
+            else -> hour24
+        }
+        return String.format(Locale.US, "%02d:%02d", hour12, minute)
+    }
+
     fun parseMinutesOfDay(time24h: String): Int? {
         val clean = cleanRawTiming(time24h)
         val parts = clean.split(":")

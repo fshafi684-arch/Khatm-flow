@@ -982,8 +982,8 @@ fun SettingsDialog(
                                     )
                                 }
                             }
-                            val fajr = prayerTimes.timings24h[PrayerSlot.FAJR]?.let(PrayerTimesHelper::formatTo12Hour) ?: "--"
-                            val maghrib = prayerTimes.timings24h[PrayerSlot.MAGHRIB]?.let(PrayerTimesHelper::formatTo12Hour) ?: "--"
+                            val fajr = prayerTimes.timings24h[PrayerSlot.FAJR]?.let(PrayerTimesHelper::formatTo12HourNoPeriod) ?: "--"
+                            val maghrib = prayerTimes.timings24h[PrayerSlot.MAGHRIB]?.let(PrayerTimesHelper::formatTo12HourNoPeriod) ?: "--"
                             Text(
                                 text = "Fajr $fajr • Maghrib $maghrib",
                                 style = MaterialTheme.typography.labelSmall,

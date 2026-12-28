@@ -135,5 +135,22 @@ class TasbihLaunchTest {
         assertTrue(
             com.example.ui.TasbihStrandEngine.displayState(laIlaha, 5, AppLanguage.ENGLISH, targetOverride = 0).segmentFractions.isEmpty()
         )
+
+        // Round beads continue behind the pointed starter imame (at start) and beyond the ending imame (at end)
+        val startLower = com.example.ui.TasbihStrandEngine.lowerStackBySlot(0, 33)
+        assertTrue(startLower.size >= 4)
+        assertTrue(startLower[0] == com.example.ui.StrandPiece.IMAME)
+        assertTrue(startLower[1] == com.example.ui.StrandPiece.BEAD)
+        assertTrue(startLower[2] == com.example.ui.StrandPiece.BEAD)
+
+        val endUpper = com.example.ui.TasbihStrandEngine.upperStackBySlot(34, 33)
+        assertTrue(endUpper.size >= 4)
+        assertTrue(endUpper.all { it == com.example.ui.StrandPiece.BEAD })
+
+        val endLower = com.example.ui.TasbihStrandEngine.lowerStackBySlot(34, 33)
+        assertTrue(endLower.size >= 4)
+        assertTrue(endLower[0] == com.example.ui.StrandPiece.IMAME)
+        assertTrue(endLower[1] == com.example.ui.StrandPiece.BEAD)
+        assertTrue(endLower[2] == com.example.ui.StrandPiece.BEAD)
     }
 }

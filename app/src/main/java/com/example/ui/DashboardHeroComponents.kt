@@ -78,6 +78,7 @@ import com.example.ui.theme.DeepEmerald
 import com.example.ui.theme.DeepEmeraldDark
 import com.example.ui.theme.DeepTealTop
 import com.example.ui.theme.NightSoftGold
+import com.example.ui.theme.PlayfairDisplayFontFamily
 import kotlinx.coroutines.delay
 import java.util.Calendar
 import java.util.Locale
@@ -204,9 +205,12 @@ fun DashboardCurvedPrayerHero(
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Text(
                                     text = "KhatmFlow",
-                                    style = MaterialTheme.typography.titleLarge.copy(
+                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                        fontFamily = PlayfairDisplayFontFamily,
                                         fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.3.sp
+                                        fontSize = 22.sp,
+                                        lineHeight = 26.sp,
+                                        letterSpacing = 0.1.sp
                                     ),
                                     color = Color.White,
                                     maxLines = 1,
@@ -323,7 +327,7 @@ fun DashboardCurvedPrayerHero(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = liveCountdown.clockHhMm,
+                                    text = PrayerTimesHelper.formatTo12HourNoPeriod(liveCountdown.clockHhMm),
                                     style = MaterialTheme.typography.displayLarge.copy(
                                         fontSize = 46.sp,
                                         fontWeight = FontWeight.Bold,
@@ -381,7 +385,11 @@ fun DashboardCurvedPrayerHero(
                     PrayerSlot.entries.forEach { slot ->
                         val isNext = slot == liveCountdown.nextPrayer
                         val rawTime = prayerTimes.timings24h[slot] ?: "--:--"
-                        val shortTime = PrayerTimesHelper.cleanRawTiming(rawTime)
+                        val shortTime = if (rawTime == "--:--") {
+                            rawTime
+                        } else {
+                            PrayerTimesHelper.formatTo12HourNoPeriod(rawTime)
+                        }
                         val icon = when (slot) {
                             PrayerSlot.FAJR -> Icons.Filled.WbTwilight
                             PrayerSlot.DHUHR -> Icons.Filled.WbSunny

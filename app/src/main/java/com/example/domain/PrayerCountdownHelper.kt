@@ -53,7 +53,7 @@ data class PrayerWindowItem(
     val end24h: String
 ) {
     fun formattedWindow(): String {
-        return "${PrayerTimesHelper.formatTo12Hour(start24h)} – ${PrayerTimesHelper.formatTo12Hour(end24h)}"
+        return "${PrayerTimesHelper.formatTo12HourNoPeriod(start24h)} – ${PrayerTimesHelper.formatTo12HourNoPeriod(end24h)}"
     }
 }
 

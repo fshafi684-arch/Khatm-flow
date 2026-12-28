@@ -14,7 +14,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
@@ -54,6 +56,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -257,79 +260,16 @@ class MainActivity : ComponentActivity() {
                     Scaffold(
                     modifier = Modifier.fillMaxSize(),
                     containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = WindowInsets.safeDrawing,
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                    bottomBar = {
-                        if (dashboardState != null) {
-                            val activeNavIndex = when {
-                                showNearbyMosques -> 5
-                                showAudioManagerSheet -> 4
-                                showQuranHub -> 3
-                                dashboardState.selectedTab == DashboardTab.GROUP -> 2
-                                dashboardState.selectedTab == DashboardTab.ROADMAP -> 1
-                                else -> 0
-                            }
-                            val navItems = listOf(
-                                CurvedNavItem(
-                                    label = appStrings.navLabelToday,
-                                    contentDescription = appStrings.tabToday,
-                                    selectedIcon = Icons.Filled.Today,
-                                    unselectedIcon = Icons.Outlined.Today,
-                                    testTag = "nav_tab_today",
-                                    onClick = { viewModel.selectTab(DashboardTab.TODAY) }
-                                ),
-                                CurvedNavItem(
-                                    label = appStrings.navLabelRoadmap,
-                                    contentDescription = appStrings.tabRoadmap,
-                                    selectedIcon = Icons.Filled.GridView,
-                                    unselectedIcon = Icons.Outlined.GridView,
-                                    testTag = "nav_tab_roadmap",
-                                    onClick = { viewModel.selectTab(DashboardTab.ROADMAP) }
-                                ),
-                                CurvedNavItem(
-                                    label = appStrings.navLabelGroup,
-                                    contentDescription = appStrings.tabGroupKhatm,
-                                    selectedIcon = Icons.Filled.Groups,
-                                    unselectedIcon = Icons.Outlined.Groups,
-                                    testTag = "nav_tab_group",
-                                    onClick = { viewModel.selectTab(DashboardTab.GROUP) }
-                                ),
-                                CurvedNavItem(
-                                    label = appStrings.navLabelQuran,
-                                    contentDescription = appStrings.openOfflineMushaf,
-                                    selectedIcon = Icons.Filled.MenuBook,
-                                    unselectedIcon = Icons.Outlined.MenuBook,
-                                    testTag = "nav_tab_mushaf",
-                                    onClick = {
-                                        viewModel.ensureBundledQuranLoaded()
-                                        showQuranHub = true
-                                    }
-                                ),
-                                CurvedNavItem(
-                                    label = appStrings.navLabelAudio,
-                                    contentDescription = appStrings.audioRecitersTitle,
-                                    selectedIcon = Icons.Filled.GraphicEq,
-                                    unselectedIcon = Icons.Outlined.GraphicEq,
-                                    testTag = "nav_tab_reciters",
-                                    onClick = {
-                                        viewModel.ensureBundledQuranLoaded()
-                                        showAudioManagerSheet = true
-                                    }
-                                ),
-                                CurvedNavItem(
-                                    label = appStrings.navLabelMosques,
-                                    contentDescription = appStrings.navLabelMosques,
-                                    selectedIcon = Icons.Filled.Mosque,
-                                    unselectedIcon = Icons.Outlined.Mosque,
-                                    testTag = "nav_tab_mosques",
-                                    onClick = { showNearbyMosques = true }
-                                )
+                    contentWindowInsets = WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                    ),
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(
+                                bottom = if (dashboardState != null) 94.dp else 0.dp
                             )
-                            CurvedFloatingBottomBar(
-                                items = navItems,
-                                selectedIndex = activeNavIndex
-                            )
-                        }
+                        )
                     }
                 ) { innerPadding ->
                     Crossfade(
@@ -614,6 +554,78 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                }
+
+                if (dashboardState != null) {
+                    val activeNavIndex = when {
+                        showNearbyMosques -> 5
+                        showAudioManagerSheet -> 4
+                        showQuranHub -> 3
+                        dashboardState.selectedTab == DashboardTab.GROUP -> 2
+                        dashboardState.selectedTab == DashboardTab.ROADMAP -> 1
+                        else -> 0
+                    }
+                    val navItems = listOf(
+                        CurvedNavItem(
+                            label = appStrings.navLabelToday,
+                            contentDescription = appStrings.tabToday,
+                            selectedIcon = Icons.Filled.Today,
+                            unselectedIcon = Icons.Outlined.Today,
+                            testTag = "nav_tab_today",
+                            onClick = { viewModel.selectTab(DashboardTab.TODAY) }
+                        ),
+                        CurvedNavItem(
+                            label = appStrings.navLabelRoadmap,
+                            contentDescription = appStrings.tabRoadmap,
+                            selectedIcon = Icons.Filled.GridView,
+                            unselectedIcon = Icons.Outlined.GridView,
+                            testTag = "nav_tab_roadmap",
+                            onClick = { viewModel.selectTab(DashboardTab.ROADMAP) }
+                        ),
+                        CurvedNavItem(
+                            label = appStrings.navLabelGroup,
+                            contentDescription = appStrings.tabGroupKhatm,
+                            selectedIcon = Icons.Filled.Groups,
+                            unselectedIcon = Icons.Outlined.Groups,
+                            testTag = "nav_tab_group",
+                            onClick = { viewModel.selectTab(DashboardTab.GROUP) }
+                        ),
+                        CurvedNavItem(
+                            label = appStrings.navLabelQuran,
+                            contentDescription = appStrings.openOfflineMushaf,
+                            selectedIcon = Icons.Filled.MenuBook,
+                            unselectedIcon = Icons.Outlined.MenuBook,
+                            testTag = "nav_tab_mushaf",
+                            onClick = {
+                                viewModel.ensureBundledQuranLoaded()
+                                showQuranHub = true
+                            }
+                        ),
+                        CurvedNavItem(
+                            label = appStrings.navLabelAudio,
+                            contentDescription = appStrings.audioRecitersTitle,
+                            selectedIcon = Icons.Filled.GraphicEq,
+                            unselectedIcon = Icons.Outlined.GraphicEq,
+                            testTag = "nav_tab_reciters",
+                            onClick = {
+                                viewModel.ensureBundledQuranLoaded()
+                                showAudioManagerSheet = true
+                            }
+                        ),
+                        CurvedNavItem(
+                            label = appStrings.navLabelMosques,
+                            contentDescription = appStrings.navLabelMosques,
+                            selectedIcon = Icons.Filled.Mosque,
+                            unselectedIcon = Icons.Outlined.Mosque,
+                            testTag = "nav_tab_mosques",
+                            onClick = { showNearbyMosques = true }
+                        )
+                    )
+                    CurvedFloatingBottomBar(
+                        items = navItems,
+                        selectedIndex = activeNavIndex,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
                 }
 
                 if (showSettingsDialog) {

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.PrayerCountdownHelper
+import com.example.domain.PrayerTimesHelper
 import com.example.model.AppLanguage
 import com.example.model.PrayerTimesCache
 import com.example.ui.theme.DeepEmerald
@@ -186,7 +187,7 @@ fun PrayerTimesSettingsScreen(
                     )
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Text(
-                            text = liveCountdown.clockHhMm,
+                            text = PrayerTimesHelper.formatTo12HourNoPeriod(liveCountdown.clockHhMm),
                             style = MaterialTheme.typography.displayMedium.copy(
                                 fontSize = 44.sp,
                                 fontWeight = FontWeight.Bold,

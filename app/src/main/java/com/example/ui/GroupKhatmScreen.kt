@@ -305,7 +305,7 @@ fun LiveGroupKhatmScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
                 .testTag("group_khatm_grid"),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 108.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
