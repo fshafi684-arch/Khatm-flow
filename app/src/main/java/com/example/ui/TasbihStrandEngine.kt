@@ -94,6 +94,29 @@ enum class TasbihMaterial(
         beadHeightToWidth = 162f / 175f,
         dividerHeightToWidth = 90f / 232f,
         imameHeightToWidth = 418f / 179f
+    ),
+    TURQUOISE(
+        code = "turquoise",
+        beadDrawableRes = R.drawable.tasbih_turquoise_bead,
+        dividerDrawableRes = R.drawable.tasbih_turquoise_divider,
+        imameDrawableRes = R.drawable.tasbih_turquoise_imame,
+        cordDrawableRes = R.drawable.tasbih_turquoise_cord,
+        clickSoundRes = R.raw.tasbih_turquoise_click,
+        clickSoundVariations = listOf(
+            R.raw.tasbih_turquoise_click,
+            R.raw.tasbih_turquoise_c2,
+            R.raw.tasbih_turquoise_c3,
+            R.raw.tasbih_turquoise_c4,
+            R.raw.tasbih_turquoise_c5,
+            R.raw.tasbih_turquoise_c6
+        ),
+        dividerSoundRes = R.raw.tasbih_turquoise_divider,
+        reverseSoundRes = R.raw.tasbih_turquoise_c3,
+        accentColor = Color(0xFF34C7F4),
+        glowColor = Color(0xFF0A2A3B),
+        beadHeightToWidth = 1.0f,
+        dividerHeightToWidth = 68f / 260f,
+        imameHeightToWidth = 420f / 180f
     );
 
     fun label(language: AppLanguage): String = when (this) {
@@ -114,6 +137,12 @@ enum class TasbihMaterial(
             AppLanguage.OROMIC -> "Dhagaa Oltuu"
             AppLanguage.ARABIC -> "حجر أولتو"
             AppLanguage.ENGLISH -> "Oltu stone"
+        }
+        TURQUOISE -> when (language) {
+            AppLanguage.AMHARIC -> "ፌሩዝ ድንጋይ"
+            AppLanguage.OROMIC -> "Dhagaa Feeruz"
+            AppLanguage.ARABIC -> "فيروز"
+            AppLanguage.ENGLISH -> "Turquoise"
         }
     }
 

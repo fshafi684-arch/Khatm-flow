@@ -1458,17 +1458,35 @@ class PacingCalculatorTest {
     @Test
     fun tasbihCatalog_containsSevenDistinctDhikrThemesWithValidAudioPitch() {
         val materials = com.example.ui.TasbihMaterial.entries
-        assertEquals(3, materials.size)
-        assertEquals(3, materials.map { it.beadDrawableRes }.distinct().size)
-        assertEquals(3, materials.map { it.imameDrawableRes }.distinct().size)
-        assertEquals(3, materials.map { it.cordDrawableRes }.distinct().size)
-        assertEquals(3, materials.map { it.clickSoundRes }.distinct().size)
+        assertEquals(4, materials.size)
+        assertEquals(4, materials.map { it.beadDrawableRes }.distinct().size)
+        assertEquals(4, materials.map { it.imameDrawableRes }.distinct().size)
+        assertEquals(4, materials.map { it.cordDrawableRes }.distinct().size)
+        assertEquals(4, materials.map { it.clickSoundRes }.distinct().size)
         assertEquals(com.example.ui.TasbihMaterial.KUKA_WOOD, com.example.ui.TasbihMaterial.fromCode("unknown"))
         assertEquals(com.example.ui.TasbihMaterial.AMBER, com.example.ui.TasbihMaterial.fromCode("amber"))
         assertEquals(com.example.ui.TasbihMaterial.OLTU_STONE, com.example.ui.TasbihMaterial.fromCode("oltu_stone"))
+        assertEquals(com.example.ui.TasbihMaterial.TURQUOISE, com.example.ui.TasbihMaterial.fromCode("turquoise"))
         assertEquals(6, com.example.ui.TasbihMaterial.KUKA_WOOD.clickSoundVariations.size)
         assertEquals(5, com.example.ui.TasbihMaterial.AMBER.clickSoundVariations.size)
         assertEquals(6, com.example.ui.TasbihMaterial.OLTU_STONE.clickSoundVariations.size)
+        assertEquals(6, com.example.ui.TasbihMaterial.TURQUOISE.clickSoundVariations.size)
+
+        val specA = com.example.ui.TasbihTurquoiseRenderer.specForSlot(1)
+        val specB = com.example.ui.TasbihTurquoiseRenderer.specForSlot(3)
+        assertEquals(specA, com.example.ui.TasbihTurquoiseRenderer.specForSlot(1))
+        assertTrue("Distinct slots should have unique features", specA != specB)
+        val rotated = com.example.ui.TasbihTurquoiseRenderer.rotateSpherePoint(
+            com.example.ui.SpherePoint(0f, 0f, 1f),
+            rotY = 0.4f,
+            rotX = 0.5f
+        )
+        val normSq = rotated.x * rotated.x + rotated.y * rotated.y + rotated.z * rotated.z
+        assertEquals(1.0f, normSq, 0.001f)
+        assertEquals(0f, com.example.ui.TasbihTurquoiseRenderer.swayAtY(0f, 1000f, 20f), 0.001f)
+        assertTrue(com.example.ui.TasbihTurquoiseRenderer.swayAtY(500f, 1000f, 20f) > 19f)
+        assertTrue(com.example.ui.TasbihMaterial.TURQUOISE.dividerHeightToWidth < 0.28f)
+        assertTrue(com.example.data.TasbihSavedState().voiceOverEnabled)
 
         val items = com.example.ui.TasbihDhikrCatalog.items
         assertEquals(11, items.size)
@@ -1633,5 +1651,33 @@ class PacingCalculatorTest {
                 PacingCalculator.calculateSummary(plan, today)
             )
         )
+    }
+
+    @Test
+    fun tasbihVoiceOverCatalog_mapsAllDhikrsToRealMaleRecordings() {
+        val standalone = com.example.ui.TasbihDhikrCatalog.items.filter {
+            it.id != "after_prayer" && it.id != "free_count"
+        }
+        assertEquals(9, standalone.size)
+        val mapped = standalone.map { com.example.ui.TasbihVoiceOverCatalog.rawResFor(it.id) }
+        assertTrue(mapped.all { it != null })
+        assertEquals(9, mapped.toSet().size)
+        assertEquals(
+            com.example.ui.TasbihVoiceOverCatalog.allDhikrRawResources.toSet(),
+            mapped.filterNotNull().toSet()
+        )
+        assertEquals(
+            com.example.R.raw.dhikr_subhanallah,
+            com.example.ui.TasbihVoiceOverCatalog.rawResFor("after_prayer", 0)
+        )
+        assertEquals(
+            com.example.R.raw.dhikr_alhamdulillah,
+            com.example.ui.TasbihVoiceOverCatalog.rawResFor("after_prayer", 1)
+        )
+        assertEquals(
+            com.example.R.raw.dhikr_allahu_akbar,
+            com.example.ui.TasbihVoiceOverCatalog.rawResFor("after_prayer", 2)
+        )
+        assertEquals(null, com.example.ui.TasbihVoiceOverCatalog.rawResFor("free_count"))
     }
 }

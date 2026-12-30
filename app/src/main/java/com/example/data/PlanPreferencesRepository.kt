@@ -64,6 +64,7 @@ data class TasbihSavedState(
     val totalSets: Int = 0,
     val materialCode: String = "kuka_wood",
     val soundEnabled: Boolean = true,
+    val voiceOverEnabled: Boolean = true,
     val vibrationEnabled: Boolean = true,
     val tapToCount: Boolean = true,
     val volumeDownToCount: Boolean = false,
@@ -141,6 +142,7 @@ class PlanPreferencesRepository(private val context: Context) {
         val TASBIH_TOTAL_SETS = intPreferencesKey("tasbih_total_sets")
         val TASBIH_MATERIAL_CODE = stringPreferencesKey("tasbih_material_code")
         val TASBIH_SOUND_ENABLED = booleanPreferencesKey("tasbih_sound_enabled")
+        val TASBIH_VOICE_OVER_ENABLED = booleanPreferencesKey("tasbih_voice_over_enabled")
         val TASBIH_VIBRATION_ENABLED = booleanPreferencesKey("tasbih_vibration_enabled")
         val TASBIH_TAP_TO_COUNT = booleanPreferencesKey("tasbih_tap_to_count")
         val TASBIH_VOLUME_DOWN_COUNT = booleanPreferencesKey("tasbih_volume_down_count")
@@ -363,6 +365,7 @@ class PlanPreferencesRepository(private val context: Context) {
             totalSets = (prefs[Keys.TASBIH_TOTAL_SETS] ?: 0).coerceAtLeast(0),
             materialCode = prefs[Keys.TASBIH_MATERIAL_CODE] ?: "kuka_wood",
             soundEnabled = prefs[Keys.TASBIH_SOUND_ENABLED] ?: true,
+            voiceOverEnabled = prefs[Keys.TASBIH_VOICE_OVER_ENABLED] ?: true,
             vibrationEnabled = prefs[Keys.TASBIH_VIBRATION_ENABLED] ?: true,
             tapToCount = prefs[Keys.TASBIH_TAP_TO_COUNT] ?: true,
             volumeDownToCount = prefs[Keys.TASBIH_VOLUME_DOWN_COUNT] ?: false,
@@ -383,6 +386,7 @@ class PlanPreferencesRepository(private val context: Context) {
             prefs[Keys.TASBIH_TOTAL_SETS] = state.totalSets.coerceAtLeast(0)
             prefs[Keys.TASBIH_MATERIAL_CODE] = state.materialCode
             prefs[Keys.TASBIH_SOUND_ENABLED] = state.soundEnabled
+            prefs[Keys.TASBIH_VOICE_OVER_ENABLED] = state.voiceOverEnabled
             prefs[Keys.TASBIH_VIBRATION_ENABLED] = state.vibrationEnabled
             prefs[Keys.TASBIH_TAP_TO_COUNT] = state.tapToCount
             prefs[Keys.TASBIH_VOLUME_DOWN_COUNT] = state.volumeDownToCount
@@ -455,6 +459,7 @@ class PlanPreferencesRepository(private val context: Context) {
                 prefs[Keys.TASBIH_TOTAL_SETS] = state.totalSets.coerceAtLeast(0)
                 prefs[Keys.TASBIH_MATERIAL_CODE] = state.materialCode
                 prefs[Keys.TASBIH_SOUND_ENABLED] = state.soundEnabled
+                prefs[Keys.TASBIH_VOICE_OVER_ENABLED] = state.voiceOverEnabled
                 prefs[Keys.TASBIH_VIBRATION_ENABLED] = state.vibrationEnabled
                 prefs[Keys.TASBIH_TAP_TO_COUNT] = state.tapToCount
                 prefs[Keys.TASBIH_VOLUME_DOWN_COUNT] = state.volumeDownToCount

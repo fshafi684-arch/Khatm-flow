@@ -179,6 +179,7 @@ object BackupAndGroupHelper {
                     put("totalSets", t.totalSets)
                     put("materialCode", t.materialCode)
                     put("soundEnabled", t.soundEnabled)
+                    put("voiceOverEnabled", t.voiceOverEnabled)
                     put("vibrationEnabled", t.vibrationEnabled)
                     put("tapToCount", t.tapToCount)
                     put("volumeDownToCount", t.volumeDownToCount)
@@ -328,6 +329,7 @@ object BackupAndGroupHelper {
                 totalSets = t.optInt("totalSets", 0).coerceAtLeast(0),
                 materialCode = t.optString("materialCode", "kuka_wood").ifBlank { "kuka_wood" },
                 soundEnabled = t.optBoolean("soundEnabled", true),
+                voiceOverEnabled = t.optBoolean("voiceOverEnabled", true),
                 vibrationEnabled = t.optBoolean("vibrationEnabled", true),
                 tapToCount = t.optBoolean("tapToCount", true),
                 volumeDownToCount = t.optBoolean("volumeDownToCount", false),

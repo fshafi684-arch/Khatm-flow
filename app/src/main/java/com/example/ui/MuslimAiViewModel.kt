@@ -15,6 +15,7 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -55,6 +56,8 @@ data class MuslimAiUiState(
     val messages: List<MuslimAiMessage> = emptyList(),
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
+    val isAppCheckError: Boolean = false,
+    val appCheckProbeDetail: String? = null,
     val lastFailedPrompt: String? = null
 )
 
@@ -105,6 +108,47 @@ class MuslimAiViewModel : ViewModel() {
         return "msg_$messageCounter"
     }
 
+    private fun rawErrorDetail(e: Exception): String = listOfNotNull(
+        e.localizedMessage?.takeIf { it.isNotBlank() },
+        e.message?.takeIf { it.isNotBlank() && it != e.localizedMessage },
+        e.cause?.message?.takeIf { it.isNotBlank() && it != e.message }
+    ).joinToString(" — ").ifBlank { e.javaClass.simpleName }
+
+    private fun isAppCheckFailure(e: Exception): Boolean {
+        val lower = rawErrorDetail(e).lowercase()
+        return "app check" in lower ||
+            "attestation" in lower ||
+            Regex("\\b403\\b").containsMatchIn(lower) ||
+            "permission_denied" in lower
+    }
+
+    private fun probeAppCheckToken() {
+        runCatching {
+            FirebaseAppCheck.getInstance().getAppCheckToken(false)
+                .addOnCompleteListener { task ->
+                    val detail = if (task.isSuccessful) {
+                        val tokenLen = task.result?.token?.length ?: 0
+                        "Probe: token fetched ($tokenLen chars) but server rejected it."
+                    } else {
+                        val msg = task.exception?.let { "${it.javaClass.simpleName}: ${it.message.orEmpty().take(120)}" }
+                            ?: "unknown token error"
+                        "Probe error: $msg"
+                    }
+                    _uiState.update { s ->
+                        if (s.isAppCheckError) s.copy(appCheckProbeDetail = detail) else s
+                    }
+                }
+        }.onFailure { err ->
+            _uiState.update { s ->
+                if (s.isAppCheckError) {
+                    s.copy(appCheckProbeDetail = "Probe error: ${err.javaClass.simpleName}: ${err.message.orEmpty().take(100)}")
+                } else {
+                    s
+                }
+            }
+        }
+    }
+
     private fun isTransientAiFailure(e: Exception): Boolean {
         if (e is RequestTimeoutException || e is QuotaExceededException) return true
         if (e is ServerException) {
@@ -119,22 +163,19 @@ class MuslimAiViewModel : ViewModel() {
     }
 
     private fun formatAiError(e: Exception, preferredLanguage: AppLanguage): String {
-        val rawDetail = listOfNotNull(
-            e.localizedMessage?.takeIf { it.isNotBlank() },
-            e.message?.takeIf { it.isNotBlank() && it != e.localizedMessage },
-            e.cause?.message?.takeIf { it.isNotBlank() && it != e.message }
-        ).joinToString(" — ").ifBlank { e.javaClass.simpleName }
+        val rawDetail = rawErrorDetail(e)
         val lower = rawDetail.lowercase()
         val isAmharic = preferredLanguage == AppLanguage.AMHARIC
 
         return when {
-            "app check" in lower || "attestation" in lower || Regex("\\b403\\b").containsMatchIn(lower) || "permission_denied" in lower -> {
+            isAppCheckFailure(e) -> {
                 val prefix = if (isAmharic) {
                     "የFirebase AI Logic / App Check ፈቃድ አልተረጋገጠም። እባክዎ የFirebase AI ማዋቀርን ያረጋግጡ።"
                 } else {
                     "Firebase AI Logic / App Check attestation failed. Please verify Firebase AI setup."
                 }
-                "$prefix\n($rawDetail)"
+                val diag = com.example.appCheckDiagnostic
+                "$prefix\n($rawDetail [$diag])"
             }
             "unable to resolve host" in lower || "failed to connect" in lower || "unknownhost" in lower || "network" in lower -> {
                 val prefix = if (isAmharic) {
@@ -204,6 +245,8 @@ class MuslimAiViewModel : ViewModel() {
                 messages = updatedMessages,
                 isLoading = true,
                 errorMessage = null,
+                isAppCheckError = false,
+                appCheckProbeDetail = null,
                 lastFailedPrompt = null
             )
         }
@@ -266,7 +309,13 @@ class MuslimAiViewModel : ViewModel() {
                                 isStreaming = false
                             )
                         }
-                        s.copy(messages = updated, isLoading = false, errorMessage = null)
+                        s.copy(
+                            messages = updated,
+                            isLoading = false,
+                            errorMessage = null,
+                            isAppCheckError = false,
+                            appCheckProbeDetail = null
+                        )
                     }
                 } else {
                     _uiState.update { s ->
@@ -300,13 +349,19 @@ class MuslimAiViewModel : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Muslim AI generation failed", e)
+                val appCheckError = isAppCheckFailure(e)
                 _uiState.update { s ->
                     s.copy(
                         messages = s.messages.filterNot { it.id == assistantMsgId },
                         isLoading = false,
                         errorMessage = formatAiError(e, preferredLanguage),
+                        isAppCheckError = appCheckError,
+                        appCheckProbeDetail = if (appCheckError) "Checking token status..." else null,
                         lastFailedPrompt = trimmed
                     )
+                }
+                if (appCheckError) {
+                    probeAppCheckToken()
                 }
             }
         }
@@ -314,7 +369,14 @@ class MuslimAiViewModel : ViewModel() {
 
     fun retryLastFailed(preferredLanguage: AppLanguage) {
         val retryPrompt = _uiState.value.lastFailedPrompt ?: return
-        _uiState.update { s -> s.copy(errorMessage = null, lastFailedPrompt = null) }
+        _uiState.update { s ->
+            s.copy(
+                errorMessage = null,
+                isAppCheckError = false,
+                appCheckProbeDetail = null,
+                lastFailedPrompt = null
+            )
+        }
         sendMessage(retryPrompt, preferredLanguage, appendUserMessage = false)
     }
 

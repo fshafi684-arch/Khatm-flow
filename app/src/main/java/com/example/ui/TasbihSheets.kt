@@ -187,6 +187,7 @@ internal fun TasbihSettingsSheet(
     selectedMaterial: TasbihMaterial,
     selectedTarget: Int,
     soundEnabled: Boolean,
+    voiceOverEnabled: Boolean,
     vibrationEnabled: Boolean,
     tapToCount: Boolean,
     volumeDownToCount: Boolean,
@@ -195,6 +196,7 @@ internal fun TasbihSettingsSheet(
     onSelectMaterial: (TasbihMaterial) -> Unit,
     onSelectTarget: (Int) -> Unit,
     onToggleSound: (Boolean) -> Unit,
+    onToggleVoiceOver: (Boolean) -> Unit,
     onToggleVibration: (Boolean) -> Unit,
     onToggleTapToCount: (Boolean) -> Unit,
     onToggleVolumeDown: (Boolean) -> Unit,
@@ -231,21 +233,31 @@ internal fun TasbihSettingsSheet(
                 color = SheetLabelMuted,
                 modifier = Modifier.padding(bottom = 12.dp)
             )
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                TasbihMaterial.entries.forEach { material ->
-                    MaterialPreviewCard(
-                        material = material,
-                        label = material.label(language),
-                        selected = material == selectedMaterial,
-                        accentColor = material.accentColor,
-                        onClick = { onSelectMaterial(material) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("tasbih_material_${material.code}")
-                    )
+                TasbihMaterial.entries.chunked(2).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        rowItems.forEach { material ->
+                            MaterialPreviewCard(
+                                material = material,
+                                label = material.label(language),
+                                selected = material == selectedMaterial,
+                                accentColor = material.accentColor,
+                                onClick = { onSelectMaterial(material) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tasbih_material_${material.code}")
+                            )
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
 
@@ -332,6 +344,24 @@ internal fun TasbihSettingsSheet(
                 accentColor = accent,
                 onCheckedChange = onToggleSound,
                 testTag = "tasbih_setting_sound"
+            )
+            SettingsToggleRow(
+                title = when (language) {
+                    AppLanguage.AMHARIC -> "ለስላሳ የዚክር ድምፅ"
+                    AppLanguage.OROMIC -> "Sagalee zikrii lallaafaa"
+                    AppLanguage.ARABIC -> "نطق الذكر بهدوء"
+                    AppLanguage.ENGLISH -> "Soft dhikr voice-over"
+                },
+                subtitle = when (language) {
+                    AppLanguage.AMHARIC -> "ዶቃው ሲንቀሳቀስ የተመረጠውን ዚክር በለስላሳ ድምፅ ይነበባል"
+                    AppLanguage.OROMIC -> "Kollaan yoo socho'u zikrii filatame sagalee lallaafaan dubbisa"
+                    AppLanguage.ARABIC -> "ينطق الذكر المختار بصوت هادئ عند حركة الخرزة"
+                    AppLanguage.ENGLISH -> "Gently speaks the selected dhikr as each bead moves"
+                },
+                checked = voiceOverEnabled,
+                accentColor = accent,
+                onCheckedChange = onToggleVoiceOver,
+                testTag = "tasbih_setting_voice_over"
             )
             SettingsToggleRow(
                 title = when (language) {
@@ -428,13 +458,12 @@ private fun MaterialPreviewCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val beadBitmap = ImageBitmap.imageResource(material.beadDrawableRes)
     val cordBitmap = ImageBitmap.imageResource(material.cordDrawableRes)
     val shape = RoundedCornerShape(16.dp)
 
     Column(
         modifier = modifier
-            .height(190.dp)
+            .height(152.dp)
             .clip(shape)
             .background(SheetCardBg)
             .border(
@@ -454,7 +483,7 @@ private fun MaterialPreviewCard(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (size.width <= 2f || size.height <= 2f) return@Canvas
                 val cx = size.width / 2f
-                val cordW = (size.width * 0.042f).coerceAtLeast(3f).roundToInt()
+                val cordW = (size.width * 0.028f).coerceAtLeast(3f).roundToInt()
                 val cordX = (cx - cordW / 2f).roundToInt()
                 drawImage(
                     image = cordBitmap,
@@ -462,28 +491,32 @@ private fun MaterialPreviewCard(
                     dstSize = IntSize(cordW, size.height.roundToInt().coerceAtLeast(1))
                 )
 
-                val beadW = size.width * if (material == TasbihMaterial.AMBER) 0.42f else 0.50f
-                val beadH = beadW * material.beadHeightToWidth
-                val gap = size.height * 0.09f
-                val centers = listOf(
-                    size.height * 0.22f,
-                    size.height * 0.50f,
-                    size.height * 0.50f + beadH + gap * 0.85f
-                ).let {
-                    val mid = size.height * 0.50f
-                    val topY = mid - beadH * 0.98f
-                    val botY = mid + beadH * 1.15f
-                    listOf(topY, mid, botY)
+                val beadW = size.width * when (material) {
+                    TasbihMaterial.AMBER -> 0.28f
+                    TasbihMaterial.TURQUOISE -> 0.30f
+                    else -> 0.32f
                 }
-                centers.forEach { cy ->
-                    drawImage(
-                        image = beadBitmap,
-                        dstOffset = IntOffset(
-                            (cx - beadW / 2f).roundToInt(),
-                            (cy - beadH / 2f).roundToInt()
-                        ),
-                        dstSize = IntSize(beadW.roundToInt(), beadH.roundToInt())
-                    )
+                val beadH = beadW * material.beadHeightToWidth
+                val mid = size.height * 0.50f
+                val centers = listOf(mid - beadH * 1.04f, mid, mid + beadH * 1.12f)
+                centers.forEachIndexed { idx, cy ->
+                    // Show distinct per-bead details for every material in the preview card!
+                    val previewSlot = when (idx) {
+                        0 -> 3
+                        1 -> 1
+                        else -> 6
+                    }
+                    with(TasbihTurquoiseRenderer) {
+                        drawMaterialBead3D(
+                            material = material,
+                            slot = previewSlot,
+                            cx = cx,
+                            topY = cy - beadH / 2f,
+                            pw = beadW,
+                            ph = beadH,
+                            canvasH = size.height
+                        )
+                    }
                 }
             }
         }

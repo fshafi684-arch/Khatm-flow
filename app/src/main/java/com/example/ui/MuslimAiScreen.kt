@@ -326,36 +326,46 @@ fun MuslimAiScreen(
             }
         }
 
-        // Transparent Error Banner (NO mock fallback)
+        // Transparent Error Banner or actionable App Check Fix Card (NO mock fallback)
         uiState.errorMessage?.let { err ->
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Row(
+            if (uiState.isAppCheckError) {
+                AppCheckFixCard(
+                    language = language,
+                    errorMessage = err,
+                    probeDetail = uiState.appCheckProbeDetail,
+                    canRetry = uiState.lastFailedPrompt != null,
+                    onRetry = { aiViewModel.retryLastFailed(language) }
+                )
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 140.dp)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    SelectionContainer(
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState())
+                            .fillMaxWidth()
+                            .heightIn(max = 140.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                    if (uiState.lastFailedPrompt != null) {
-                        TextButton(onClick = { aiViewModel.retryLastFailed(language) }) {
-                            Text(if (language == AppLanguage.AMHARIC) "እንደገና" else "Retry")
+                        SelectionContainer(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        if (uiState.lastFailedPrompt != null) {
+                            TextButton(onClick = { aiViewModel.retryLastFailed(language) }) {
+                                Text(if (language == AppLanguage.AMHARIC) "እንደገና" else "Retry")
+                            }
                         }
                     }
                 }

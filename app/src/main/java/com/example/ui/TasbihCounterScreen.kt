@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -110,8 +111,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.random.Random
 
 private val TextPrimary = Color(0xFFF3F0EB)
@@ -138,6 +141,7 @@ fun TasbihCounterScreen(
     // Persistent settings & state seeded from DataStore
     var material by remember { mutableStateOf(TasbihMaterial.fromCode(savedState.materialCode)) }
     var soundEnabled by remember { mutableStateOf(savedState.soundEnabled) }
+    var voiceOverEnabled by remember { mutableStateOf(savedState.voiceOverEnabled) }
     var vibrationEnabled by remember { mutableStateOf(savedState.vibrationEnabled) }
     var tapToCount by remember { mutableStateOf(savedState.tapToCount) }
     var volumeDownToCount by remember { mutableStateOf(savedState.volumeDownToCount) }
@@ -186,6 +190,7 @@ fun TasbihCounterScreen(
         if (!hydrated && isLoaded) {
             material = TasbihMaterial.fromCode(savedState.materialCode)
             soundEnabled = savedState.soundEnabled
+            voiceOverEnabled = savedState.voiceOverEnabled
             vibrationEnabled = savedState.vibrationEnabled
             tapToCount = savedState.tapToCount
             volumeDownToCount = savedState.volumeDownToCount
@@ -263,6 +268,12 @@ fun TasbihCounterScreen(
         onDispose { audioEngine.release() }
     }
 
+    // Gentle offline voice-over engine for the currently selected dhikr phrase
+    val voiceOverEngine = remember(context) { TasbihVoiceOverEngine(context) }
+    DisposableEffect(voiceOverEngine) {
+        onDispose { voiceOverEngine.release() }
+    }
+
     val vibrator = remember(context) {
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -286,6 +297,7 @@ fun TasbihCounterScreen(
                 totalSets = totalSets,
                 materialCode = material.code,
                 soundEnabled = soundEnabled,
+                voiceOverEnabled = voiceOverEnabled,
                 vibrationEnabled = vibrationEnabled,
                 tapToCount = tapToCount,
                 volumeDownToCount = volumeDownToCount,
@@ -407,6 +419,12 @@ fun TasbihCounterScreen(
     val upperSettlePx = remember { Animatable(0f) }
     val resetCascadePx = remember { Animatable(0f) }
 
+    // Realistic pendulum sway across the hanging strand & subtle stone rotation impulse on impact
+    val strandSwayPx = remember { Animatable(0f) }
+    val impactRoll = remember { Animatable(0f) }
+    var lastSwaySign by remember { mutableFloatStateOf(1f) }
+    var dragHorizontalBiasPx by remember { mutableFloatStateOf(0f) }
+
     var activeTapJob by remember { mutableStateOf<Job?>(null) }
 
     /**
@@ -467,6 +485,20 @@ fun TasbihCounterScreen(
                 playBeadFeedback(isDivider = false, isImameComplete = false, reversePitch = false)
             }
         }
+        // Softly play the real recorded male dhikr voice when a counting bead advances forward
+        if (soundEnabled && voiceOverEnabled && dir > 0 && movedPiece == StrandPiece.BEAD && countDelta > 0) {
+            val spokenState = TasbihStrandEngine.displayState(
+                item = item,
+                rawCount = (newCount - 1).coerceAtLeast(0),
+                language = language,
+                targetOverride = target
+            )
+            voiceOverEngine.playDhikr(
+                dhikrId = item.id,
+                phaseIndex = spokenState.phaseIndex,
+                volume = 0.45f
+            )
+        }
         persist()
     }
 
@@ -474,7 +506,7 @@ fun TasbihCounterScreen(
         val w = canvasWidthPx.coerceAtLeast(200f)
         val beadW = (w * if (material == TasbihMaterial.AMBER) 0.220f else 0.238f).coerceAtLeast(8f)
         val beadH = (beadW * material.beadHeightToWidth).coerceAtLeast(8f)
-        val divW = (w * 0.274f).coerceAtLeast(12f)
+        val divW = (w * if (material == TasbihMaterial.TURQUOISE) 0.212f else 0.258f).coerceAtLeast(12f)
         val divH = (divW * material.dividerHeightToWidth).coerceAtLeast(6f)
         val imameW = (w * 0.248f).coerceAtLeast(8f)
         val imameH = (imameW * material.imameHeightToWidth).coerceAtLeast(16f)
@@ -485,28 +517,60 @@ fun TasbihCounterScreen(
         }
     }
 
+    fun triggerPendulumSway(intensity: Float = 1f) {
+        lastSwaySign = -lastSwaySign
+        val w = canvasWidthPx.coerceAtLeast(320f)
+        val kickPx = (w * 0.026f * intensity * (0.82f + Random.nextFloat() * 0.34f))
+            .coerceIn(5f, 26f) * lastSwaySign
+        scope.launch {
+            strandSwayPx.animateTo(
+                targetValue = (strandSwayPx.value * 0.35f + kickPx).coerceIn(-30f, 30f),
+                animationSpec = tween(durationMillis = 85, easing = FastOutLinearInEasing)
+            )
+            // Soft heavy pendulum oscillation (2-3 gentle swings)
+            strandSwayPx.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.28f, stiffness = 150f)
+            )
+        }
+        scope.launch {
+            impactRoll.snapTo(lastSwaySign * 0.14f * intensity.coerceIn(0.6f, 1.4f))
+            impactRoll.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.38f, stiffness = 220f)
+            )
+        }
+    }
+
     /**
      * Phase 2 (after contact):
      * - The newly docked bead AND the touched stack move together from contact position
      *   down/up into the exact resting place of the touched bead (zero jump!).
      * - The remaining trailing beads on the source side finish gliding smoothly into the
      *   exact starting place of the dragged bead.
+     * - Sends a realistic damped pendulum sway & subtle rotational settle down the cord!
      */
     fun triggerFollowAndCarry(toLower: Boolean, movedPiece: StrandPiece) {
         val stepPx = pieceStepPxForCurrentMaterial(movedPiece)
         val remainingFollowPx = stepPx * 0.22f
+        val swayWeight = when (movedPiece) {
+            StrandPiece.BEAD -> 1.0f
+            StrandPiece.DISK_DIVIDER -> 0.78f
+            StrandPiece.IMAME -> 1.28f
+        }
+        triggerPendulumSway(intensity = swayWeight)
         scope.launch {
             if (toLower) {
                 lowerImpactPx.snapTo(-stepPx)
                 lowerImpactPx.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 430f)
+                    animationSpec = spring(dampingRatio = 0.66f, stiffness = 430f)
                 )
             } else {
                 upperImpactPx.snapTo(stepPx)
                 upperImpactPx.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 430f)
+                    animationSpec = spring(dampingRatio = 0.66f, stiffness = 430f)
                 )
             }
         }
@@ -515,13 +579,13 @@ fun TasbihCounterScreen(
                 upperSettlePx.snapTo(-remainingFollowPx)
                 upperSettlePx.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 390f)
                 )
             } else {
                 lowerSettlePx.snapTo(remainingFollowPx)
                 lowerSettlePx.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 390f)
                 )
             }
         }
@@ -626,9 +690,13 @@ fun TasbihCounterScreen(
                             if (dragAmount > 0f && pos < maxSlot) {
                                 dragDir = 1
                                 activeDragDir = 1
+                                lastSwaySign = -lastSwaySign
+                                dragHorizontalBiasPx = lastSwaySign * 5f
                             } else if (dragAmount < 0f && pos > 0) {
                                 dragDir = -1
                                 activeDragDir = -1
+                                lastSwaySign = -lastSwaySign
+                                dragHorizontalBiasPx = lastSwaySign * 5f
                             }
                         }
 
@@ -643,6 +711,7 @@ fun TasbihCounterScreen(
                                 dragDir = 0
                                 activeDragDir = 0
                                 dragOffsetPx = 0f
+                                dragHorizontalBiasPx = 0f
                                 val movedPiece = TasbihStrandEngine.pieceAtSlot(pos + 1, latestTarget)
                                 scope.launch { activeProgress.snapTo(0f) }
                                 latestStepOne(1)
@@ -659,6 +728,7 @@ fun TasbihCounterScreen(
                                 dragDir = 0
                                 activeDragDir = 0
                                 dragOffsetPx = 0f
+                                dragHorizontalBiasPx = 0f
                                 val movedPiece = TasbihStrandEngine.pieceAtSlot(pos, latestTarget)
                                 scope.launch { activeProgress.snapTo(0f) }
                                 latestStepOne(-1)
@@ -680,6 +750,7 @@ fun TasbihCounterScreen(
                         val target = latestTarget
                         dragDir = 0
                         dragOffsetPx = 0f
+                        dragHorizontalBiasPx = 0f
 
                         if (finishingDir == 1) {
                             val shouldCommit = currentProg >= 0.42f || velY > 750f
@@ -720,6 +791,7 @@ fun TasbihCounterScreen(
                         committedInThisDrag = false
                         dragDir = 0
                         dragOffsetPx = 0f
+                        dragHorizontalBiasPx = 0f
                         scope.launch {
                             activeProgress.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 560f))
                             activeDragDir = 0
@@ -771,7 +843,7 @@ fun TasbihCounterScreen(
             // Proportions matched to the reference screenshots
             val beadW = (w * if (material == TasbihMaterial.AMBER) 0.220f else 0.238f).coerceAtLeast(8f)
             val beadH = (beadW * material.beadHeightToWidth).coerceAtLeast(8f)
-            val divW = (w * 0.274f).coerceAtLeast(12f)
+            val divW = (w * if (material == TasbihMaterial.TURQUOISE) 0.212f else 0.258f).coerceAtLeast(12f)
             val divH = (divW * material.dividerHeightToWidth).coerceAtLeast(6f)
             val imameW = (w * 0.248f).coerceAtLeast(8f)
             val imameH = (imameW * material.imameHeightToWidth).coerceAtLeast(16f)
@@ -804,26 +876,26 @@ fun TasbihCounterScreen(
                 StrandPiece.IMAME -> imameH * 0.99f
             }
 
-            // Static full-height twisted silk cord (never scrolls like a scrollbar!)
-            val cordW = (w * 0.0115f).coerceAtLeast(3.5f).roundToInt().coerceAtLeast(2)
-            val cordX = (cx - cordW / 2f).roundToInt()
-            val safeCordSrcW = cordBitmap.width.coerceAtLeast(1)
-            val tileH = (cordW * (cordBitmap.height.toFloat() / safeCordSrcW.toFloat()))
-                .roundToInt()
-                .coerceAtLeast(48)
-            var cordY = 0
-            while (cordY < h.roundToInt() + tileH) {
-                drawImage(
-                    image = cordBitmap,
-                    dstOffset = IntOffset(cordX, cordY),
-                    dstSize = IntSize(cordW, tileH)
-                )
-                cordY += tileH
-            }
-
             val prog = activeProgress.value.let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0f }
             val dragDir = activeDragDir
             val cascadeOffset = resetCascadePx.value.let { if (it.isFinite()) it else 0f }
+            val rollImpulse = impactRoll.value.let { if (it.isFinite()) it else 0f }
+            // Smooth pendulum sway combining damped impulse + tiny mid-drag pull
+            val dragSwingCurve = if (dragDir != 0) sin(prog * PI.toFloat()) * dragHorizontalBiasPx else 0f
+            val baseSwayPx = (strandSwayPx.value + dragSwingCurve).let { if (it.isFinite()) it else 0f }
+            val isTurquoise = material == TasbihMaterial.TURQUOISE
+
+            // Full-height braided/twisted cord curved naturally by the live pendulum swing!
+            val cordW = (w * if (isTurquoise) 0.0135f else 0.0115f).coerceAtLeast(3.5f)
+            with(TasbihTurquoiseRenderer) {
+                drawCurvedCord(
+                    cordBitmap = cordBitmap,
+                    cx = cx,
+                    canvasH = h,
+                    cordWidthPx = cordW,
+                    baseSwayPx = baseSwayPx
+                )
+            }
 
             val upperStack = TasbihStrandEngine.upperStackBySlot(
                 strandPos = strandPos,
@@ -835,6 +907,9 @@ fun TasbihCounterScreen(
                 totalTarget = effectiveTarget,
                 maxVisible = 7
             )
+            val endSlot = TasbihStrandEngine.endImameSlot(effectiveTarget)
+            val clampedLowerStartSlot = if (endSlot != null && strandPos > endSlot) endSlot else strandPos.coerceAtLeast(0)
+            val upperStartSlot = strandPos.coerceAtLeast(0) + 1
 
             // Follow progress: trailing beads gently lag behind the dragged bead and glide to fill its spot!
             val followCurve = ((prog - 0.08f) / 0.92f).coerceIn(0f, 1f) * 0.78f
@@ -849,6 +924,49 @@ fun TasbihCounterScreen(
                 0f
             }
 
+            fun renderPiece(
+                piece: StrandPiece,
+                slot: Int,
+                topY: Float,
+                pw: Float,
+                ph: Float,
+                extraRotY: Float = 0f,
+                extraRotX: Float = 0f,
+                extraLateralPx: Float = 0f
+            ) {
+                val midY = topY + ph * 0.5f
+                val localSway = TasbihTurquoiseRenderer.swayAtY(midY, h, baseSwayPx) + extraLateralPx
+                val pieceCx = cx + localSway
+                val tiltDeg = (localSway / w.coerceAtLeast(1f)) * 125f
+
+                if (piece == StrandPiece.BEAD) {
+                    with(TasbihTurquoiseRenderer) {
+                        drawMaterialBead3D(
+                            material = material,
+                            slot = slot,
+                            cx = pieceCx,
+                            topY = topY,
+                            pw = pw,
+                            ph = ph,
+                            canvasH = h,
+                            extraRotY = extraRotY,
+                            extraRotX = extraRotX,
+                            tiltDeg = tiltDeg
+                        )
+                    }
+                } else {
+                    drawStrandPiece(
+                        bitmap = pieceBitmap(piece),
+                        cx = pieceCx,
+                        topY = topY,
+                        pw = pw,
+                        ph = ph,
+                        canvasH = h,
+                        tiltDeg = tiltDeg
+                    )
+                }
+            }
+
             // Draw LOWER stack (skip index 0 when dragging it upward; trailing beads follow upward behind it!)
             val lowerSkipFirst = dragDir == -1 && lowerStack.isNotEmpty()
             var lowerCursorY = gapBottomY + lowerImpactPx.value + lowerSettlePx.value + cascadeOffset + lowerFollowShift
@@ -856,13 +974,18 @@ fun TasbihCounterScreen(
                 val ph = pieceHeight(piece)
                 val pw = pieceWidth(piece)
                 if (!(idx == 0 && lowerSkipFirst)) {
-                    drawStrandPiece(
-                        bitmap = pieceBitmap(piece),
-                        cx = cx,
+                    val slot = clampedLowerStartSlot - idx
+                    val decay = (1f - idx * 0.22f).coerceAtLeast(0.15f)
+                    val swayExtra = if (idx == 0) 0f else baseSwayPx * 0.08f * idx
+                    renderPiece(
+                        piece = piece,
+                        slot = slot,
                         topY = lowerCursorY,
                         pw = pw,
                         ph = ph,
-                        canvasH = h
+                        extraRotY = rollImpulse * decay * (if (idx % 2 == 0) 1f else -0.7f),
+                        extraRotX = rollImpulse * 0.55f * decay,
+                        extraLateralPx = swayExtra * (if (idx % 2 == 0) 0.1f else -0.08f)
                     )
                 }
                 lowerCursorY += pieceStepGap(piece)
@@ -876,48 +999,60 @@ fun TasbihCounterScreen(
                 val pw = pieceWidth(piece)
                 val topY = upperCursorBottomY - ph
                 if (!(idx == 0 && upperSkipFirst)) {
-                    drawStrandPiece(
-                        bitmap = pieceBitmap(piece),
-                        cx = cx,
+                    val slot = upperStartSlot + idx
+                    val decay = (1f - idx * 0.24f).coerceAtLeast(0.15f)
+                    renderPiece(
+                        piece = piece,
+                        slot = slot,
                         topY = topY,
                         pw = pw,
                         ph = ph,
-                        canvasH = h
+                        extraRotY = rollImpulse * 0.65f * decay * (if (idx % 2 == 0) -1f else 0.7f),
+                        extraRotX = -rollImpulse * 0.35f * decay
                     )
                 }
                 upperCursorBottomY -= pieceStepGap(piece)
             }
 
-            // Draw THE SINGLE DETACHED MOVING BEAD sliding smoothly along the silk cord until it touches the opposite stack!
+            // Draw THE SINGLE DETACHED MOVING BEAD sliding smoothly along the curving cord & rotating on its axis!
             if (dragDir == 1 && upperStack.isNotEmpty()) {
                 val movingPiece = upperStack.first()
+                val movingSlot = upperStartSlot
                 val pw = pieceWidth(movingPiece)
                 val ph = pieceHeight(movingPiece)
                 val startTopY = gapTopY - ph
                 val endTopY = gapBottomY - ph
                 val drawTopY = startTopY + (endTopY - startTopY) * prog
-                drawStrandPiece(
-                    bitmap = pieceBitmap(movingPiece),
-                    cx = cx,
+                val spec = TasbihTurquoiseRenderer.specForSlot(movingSlot)
+                // Noticeable natural stone tumble/rotation during the drop!
+                val dropEase = sin(prog * PI.toFloat() * 0.5f)
+                renderPiece(
+                    piece = movingPiece,
+                    slot = movingSlot,
                     topY = drawTopY,
                     pw = pw,
                     ph = ph,
-                    canvasH = h
+                    extraRotY = spec.dropTwistY * dropEase,
+                    extraRotX = spec.dropRollX * dropEase
                 )
             } else if (dragDir == -1 && lowerStack.isNotEmpty()) {
                 val movingPiece = lowerStack.first()
+                val movingSlot = clampedLowerStartSlot
                 val pw = pieceWidth(movingPiece)
                 val ph = pieceHeight(movingPiece)
                 val startTopY = gapBottomY
                 val endTopY = gapTopY
                 val drawTopY = startTopY + (endTopY - startTopY) * prog
-                drawStrandPiece(
-                    bitmap = pieceBitmap(movingPiece),
-                    cx = cx,
+                val spec = TasbihTurquoiseRenderer.specForSlot(movingSlot)
+                val dropEase = sin(prog * PI.toFloat() * 0.5f)
+                renderPiece(
+                    piece = movingPiece,
+                    slot = movingSlot,
                     topY = drawTopY,
                     pw = pw,
                     ph = ph,
-                    canvasH = h
+                    extraRotY = -spec.dropTwistY * dropEase,
+                    extraRotX = -spec.dropRollX * dropEase
                 )
             }
 
@@ -1005,6 +1140,7 @@ fun TasbihCounterScreen(
                 IconButton(
                     onClick = {
                         soundEnabled = !soundEnabled
+                        if (!soundEnabled) voiceOverEngine.stop()
                         persist()
                         if (soundEnabled) {
                             playMaterialClick(material)
@@ -1364,6 +1500,7 @@ fun TasbihCounterScreen(
             selectedMaterial = material,
             selectedTarget = effectiveTarget,
             soundEnabled = soundEnabled,
+            voiceOverEnabled = voiceOverEnabled,
             vibrationEnabled = vibrationEnabled,
             tapToCount = tapToCount,
             volumeDownToCount = volumeDownToCount,
@@ -1389,10 +1526,31 @@ fun TasbihCounterScreen(
             },
             onToggleSound = { enabled ->
                 soundEnabled = enabled
+                if (!enabled) voiceOverEngine.stop()
                 persist()
                 if (enabled) {
                     playMaterialClick(material)
                 }
+            },
+            onToggleVoiceOver = { enabled ->
+                voiceOverEnabled = enabled
+                if (!enabled) {
+                    voiceOverEngine.stop()
+                } else if (soundEnabled) {
+                    val active = TasbihDhikrCatalog.byIndex(selectedIndex)
+                    val st = TasbihStrandEngine.displayState(
+                        item = active,
+                        rawCount = countsByDhikr[active.id] ?: 0,
+                        language = language,
+                        targetOverride = targetsByDhikr[active.id]
+                    )
+                    voiceOverEngine.playDhikr(
+                        dhikrId = active.id,
+                        phaseIndex = st.phaseIndex,
+                        volume = 0.45f
+                    )
+                }
+                persist()
             },
             onToggleVibration = { vibrationEnabled = it; persist() },
             onToggleTapToCount = { tapToCount = it; persist() },
@@ -1414,9 +1572,11 @@ fun TasbihCounterScreen(
                 countsByDhikr[activeItem.id] = 0
                 strandPos = 0
                 showResetDialog = false
+                voiceOverEngine.stop()
                 persist()
                 playResetRestoreSound()
-                // Physical cascading drop settle back onto the starting imame!
+                // Physical cascading drop settle + pendulum swing back onto the starting imame!
+                triggerPendulumSway(intensity = 1.35f)
                 scope.launch {
                     resetCascadePx.snapTo(-46f)
                     resetCascadePx.animateTo(
@@ -1436,19 +1596,37 @@ private fun DrawScope.drawStrandPiece(
     topY: Float,
     pw: Float,
     ph: Float,
-    canvasH: Float
+    canvasH: Float,
+    tiltDeg: Float = 0f
 ) {
     if (topY < canvasH + ph && topY + ph > -ph) {
-        drawImage(
-            image = bitmap,
-            dstOffset = IntOffset(
-                (cx - pw / 2f).roundToInt(),
-                topY.roundToInt()
-            ),
-            dstSize = IntSize(
-                pw.roundToInt().coerceAtLeast(1),
-                ph.roundToInt().coerceAtLeast(1)
+        val pivot = Offset(cx, topY + ph * 0.5f)
+        if (abs(tiltDeg) > 0.05f) {
+            rotate(degrees = tiltDeg, pivot = pivot) {
+                drawImage(
+                    image = bitmap,
+                    dstOffset = IntOffset(
+                        (cx - pw / 2f).roundToInt(),
+                        topY.roundToInt()
+                    ),
+                    dstSize = IntSize(
+                        pw.roundToInt().coerceAtLeast(1),
+                        ph.roundToInt().coerceAtLeast(1)
+                    )
+                )
+            }
+        } else {
+            drawImage(
+                image = bitmap,
+                dstOffset = IntOffset(
+                    (cx - pw / 2f).roundToInt(),
+                    topY.roundToInt()
+                ),
+                dstSize = IntSize(
+                    pw.roundToInt().coerceAtLeast(1),
+                    ph.roundToInt().coerceAtLeast(1)
+                )
             )
-        )
+        }
     }
 }
