@@ -25,7 +25,8 @@ enum class TasbihMaterial(
     val glowColor: Color,
     val beadHeightToWidth: Float,
     val dividerHeightToWidth: Float,
-    val imameHeightToWidth: Float
+    val imameHeightToWidth: Float,
+    val beadVariantDrawables: List<Int> = listOf(beadDrawableRes)
 ) {
     KUKA_WOOD(
         code = "kuka_wood",
@@ -115,8 +116,17 @@ enum class TasbihMaterial(
         accentColor = Color(0xFF34C7F4),
         glowColor = Color(0xFF0A2A3B),
         beadHeightToWidth = 1.0f,
-        dividerHeightToWidth = 68f / 260f,
-        imameHeightToWidth = 420f / 180f
+        dividerHeightToWidth = 84f / 240f,
+        imameHeightToWidth = 420f / 180f,
+        beadVariantDrawables = listOf(
+            R.drawable.tasbih_turquoise_bead_0,
+            R.drawable.tasbih_turquoise_bead_1,
+            R.drawable.tasbih_turquoise_bead_2,
+            R.drawable.tasbih_turquoise_bead_3,
+            R.drawable.tasbih_turquoise_bead_4,
+            R.drawable.tasbih_turquoise_bead_5,
+            R.drawable.tasbih_turquoise_bead_6
+        )
     );
 
     fun label(language: AppLanguage): String = when (this) {

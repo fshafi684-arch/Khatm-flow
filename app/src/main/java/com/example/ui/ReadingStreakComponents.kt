@@ -267,16 +267,16 @@ fun DailyReadingStreakCard(
     )
 
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(25.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (streak.isTodayCompleted) emeraldMain.copy(alpha = 0.35f)
-            else MaterialTheme.colorScheme.outlineVariant
+            color = if (streak.isTodayCompleted) emeraldMain.copy(alpha = 0.30f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
         ),
         modifier = modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
+            .clip(RoundedCornerShape(25.dp))
             .clickable { showDetailSheet = true }
             .testTag("reading_streak_card")
     ) {

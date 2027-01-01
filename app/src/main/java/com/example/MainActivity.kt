@@ -227,12 +227,11 @@ class MainActivity : ComponentActivity() {
 
             val activeLanguage = uiState.settings.appLanguage
             val appStrings = remember(activeLanguage) { stringsForLanguage(activeLanguage) }
-            val layoutDirection = if (activeLanguage.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
             KhatmFlowTheme(darkTheme = uiState.settings.darkModeEnabled) {
                 CompositionLocalProvider(
                     LocalAppStrings provides appStrings,
-                    LocalLayoutDirection provides layoutDirection
+                    LocalLayoutDirection provides LayoutDirection.Ltr
                 ) {
                     val dashboardState = uiState as? KhatmFlowUiState.Dashboard
                     val todayDateLabel = remember { KhatmNotificationCatalog.formatCompactDateLabel() }

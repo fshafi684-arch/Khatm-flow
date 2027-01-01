@@ -1485,7 +1485,8 @@ class PacingCalculatorTest {
         assertEquals(1.0f, normSq, 0.001f)
         assertEquals(0f, com.example.ui.TasbihTurquoiseRenderer.swayAtY(0f, 1000f, 20f), 0.001f)
         assertTrue(com.example.ui.TasbihTurquoiseRenderer.swayAtY(500f, 1000f, 20f) > 19f)
-        assertTrue(com.example.ui.TasbihMaterial.TURQUOISE.dividerHeightToWidth < 0.28f)
+        assertTrue(com.example.ui.TasbihMaterial.TURQUOISE.dividerHeightToWidth <= 0.36f)
+        assertEquals(7, com.example.ui.TasbihMaterial.TURQUOISE.beadVariantDrawables.size)
         assertTrue(com.example.data.TasbihSavedState().voiceOverEnabled)
 
         val items = com.example.ui.TasbihDhikrCatalog.items

@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.R
 import com.example.model.AppLanguage
 import com.example.ui.theme.DeepEmerald
 
@@ -188,9 +190,11 @@ fun MuslimAiScreen(
                             modifier = Modifier.size(86.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                IslamicStarIcon(
-                                    color = accentPurple,
-                                    modifier = Modifier.size(48.dp)
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_muslim_ai_turban),
+                                    contentDescription = IslamicToolsStrings.muslimAiTitle(language),
+                                    tint = accentPurple,
+                                    modifier = Modifier.size(50.dp)
                                 )
                             }
                         }

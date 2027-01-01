@@ -4,6 +4,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -1074,6 +1076,255 @@ internal object TasbihTurquoiseRenderer {
     }
 
     /**
+     * Renders a photorealistic PNG bead sprite (Kuka Wood, Oltu Stone, or one of the 7 real
+     * studio-lit Turquoise stones) while giving EVERY bead slot:
+     * 1. Unique per-slot natural tonal warmth via subtle [ColorMatrix] shift
+     * 2. True 3D spherical surface parallax & tilt during drop/rebound
+     * 3. Unique deterministic 3D-rotated organic micro-details ([rotateSpherePoint])
+     *    gliding cleanly across the real photograph under anchored studio edge shading.
+     */
+    fun DrawScope.drawPhotorealisticBead3D(
+        material: TasbihMaterial,
+        bitmap: ImageBitmap,
+        slot: Int,
+        cx: Float,
+        topY: Float,
+        pw: Float,
+        ph: Float,
+        canvasH: Float,
+        extraRotY: Float = 0f,
+        extraRotX: Float = 0f,
+        tiltDeg: Float = 0f
+    ) {
+        if (topY >= canvasH + ph || topY + ph <= -ph) return
+        val spec = specForSlot(slot)
+        val rng = SlotRng(slot * 5477 + material.ordinal * 1301 + 313)
+        val rx = pw * 0.494f
+        val ry = ph * 0.494f
+        val center = Offset(cx, topY + ph * 0.5f)
+        val clipShape = Path().apply {
+            addOval(
+                androidx.compose.ui.geometry.Rect(
+                    left = center.x - rx,
+                    top = center.y - ry,
+                    right = center.x + rx,
+                    bottom = center.y + ry
+                )
+            )
+        }
+
+        // Subtle deterministic per-bead natural color/brightness variation so no two beads are identical
+        val shade = rng.range(0.93f, 1.07f)
+        val warmth = rng.range(-0.045f, 0.045f)
+        val colorFilter = ColorFilter.colorMatrix(
+            ColorMatrix(
+                floatArrayOf(
+                    (shade + warmth).coerceIn(0.84f, 1.14f), 0f, 0f, 0f, 0f,
+                    0f, shade.coerceIn(0.85f, 1.12f), 0f, 0f, 0f,
+                    0f, 0f, (shade - warmth).coerceIn(0.84f, 1.14f), 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+
+        val rotY = spec.restRotY + extraRotY
+        val rotX = spec.restRotX + extraRotX
+        // Gentle zoom+parallax shift so the real photographic surface visibly rolls in 3D on drop
+        val parallaxScale = 1.075f
+        val drawW = (pw * parallaxScale).roundToInt().coerceAtLeast(1)
+        val drawH = (ph * parallaxScale).roundToInt().coerceAtLeast(1)
+        val shiftX = (sin(extraRotY) * rx * 0.072f).coerceIn(-rx * 0.068f, rx * 0.068f)
+        val shiftY = (sin(extraRotX) * ry * 0.072f).coerceIn(-ry * 0.068f, ry * 0.068f)
+        val microTilt = tiltDeg + (extraRotY * 11f).coerceIn(-8f, 8f)
+
+        rotate(degrees = microTilt, pivot = center) {
+            clipPath(clipShape) {
+                // 1. Real photorealistic bead sprite gently rolling underneath fixed studio vignette
+                drawImage(
+                    image = bitmap,
+                    dstOffset = IntOffset(
+                        (center.x - drawW / 2f + shiftX).roundToInt(),
+                        (center.y - drawH / 2f + shiftY).roundToInt()
+                    ),
+                    dstSize = IntSize(drawW, drawH),
+                    colorFilter = colorFilter
+                )
+
+                // 2. Material-specific subtle 3D-rotated unique surface detail overlay
+                val detailPath = Path()
+                when (material) {
+                    TasbihMaterial.KUKA_WOOD -> {
+                        // Subtle unique curved walnut grain accents & dark pores rolling on the sphere
+                        val grainCount = rng.intRange(3, 5)
+                        for (g in 0 until grainCount) {
+                            val latBase = -0.85f + (g / maxOf(1f, grainCount - 1f)) * 1.70f + rng.range(-0.14f, 0.14f)
+                            val amp = rng.range(0.06f, 0.16f)
+                            val freq = rng.range(1.6f, 2.9f)
+                            val phase = rng.range(0f, (PI * 2).toFloat())
+                            detailPath.reset()
+                            var started = false
+                            var avgZ = 0f
+                            var vis = 0
+                            for (s in 0..14) {
+                                val lon = -1.45f + (s / 14f) * 2.9f
+                                val lat = (latBase + sin(lon * freq + phase) * amp).coerceIn(-1.35f, 1.35f)
+                                val rp = rotateSpherePoint(latLonToSphere(lat, lon), rotY, rotX)
+                                if (rp.z > -0.02f) {
+                                    val sx = center.x + rp.x * rx * 0.98f
+                                    val sy = center.y + rp.y * ry * 0.98f
+                                    if (!started) {
+                                        detailPath.moveTo(sx, sy)
+                                        started = true
+                                    } else {
+                                        detailPath.lineTo(sx, sy)
+                                    }
+                                    avgZ += rp.z.coerceAtLeast(0f)
+                                    vis += 1
+                                }
+                            }
+                            if (started && vis > 1) {
+                                val depth = (avgZ / vis).coerceIn(0.2f, 1f)
+                                drawPath(
+                                    path = detailPath,
+                                    color = Color(0xFF1E0D04).copy(alpha = 0.24f * depth),
+                                    style = Stroke(width = (rx * rng.range(0.015f, 0.028f)).coerceAtLeast(0.8f), cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+                        repeat(rng.intRange(5, 9)) {
+                            val rp = rotateSpherePoint(latLonToSphere(rng.range(-1.0f, 1.0f), rng.range(-1.3f, 1.3f)), rotY, rotX)
+                            if (rp.z > 0.12f) {
+                                val fr = (rx * rng.range(0.010f, 0.020f)).coerceAtLeast(0.75f)
+                                drawOval(
+                                    color = Color(0xFF180A03).copy(alpha = 0.36f * rp.z),
+                                    topLeft = Offset(center.x + rp.x * rx * 0.94f - fr, center.y + rp.y * ry * 0.94f - fr * 0.65f),
+                                    size = Size(fr * 2f, fr * 1.3f)
+                                )
+                            }
+                        }
+                    }
+
+                    TasbihMaterial.OLTU_STONE -> {
+                        // Delicate unique graphite/silver micro-striations & glossy obsidian sparkles rotating in 3D
+                        repeat(rng.intRange(2, 4)) {
+                            var lat = rng.range(-0.85f, 0.85f)
+                            var lon = rng.range(-1.35f, 1.35f)
+                            var ang = rng.range(0f, (PI * 2).toFloat())
+                            detailPath.reset()
+                            var started = false
+                            var avgZ = 0f
+                            var vis = 0
+                            repeat(rng.intRange(4, 6)) {
+                                ang += rng.range(-0.52f, 0.52f)
+                                lat = (lat + sin(ang) * 0.17f).coerceIn(-1.2f, 1.2f)
+                                lon += cos(ang) * 0.17f
+                                val rp = rotateSpherePoint(latLonToSphere(lat, lon), rotY, rotX)
+                                if (rp.z > 0.0f) {
+                                    val sx = center.x + rp.x * rx * 0.95f
+                                    val sy = center.y + rp.y * ry * 0.95f
+                                    if (!started) {
+                                        detailPath.moveTo(sx, sy)
+                                        started = true
+                                    } else {
+                                        detailPath.lineTo(sx, sy)
+                                    }
+                                    avgZ += rp.z
+                                    vis += 1
+                                }
+                            }
+                            if (started && vis > 1) {
+                                val depth = (avgZ / vis).coerceIn(0.2f, 1f)
+                                drawPath(
+                                    path = detailPath,
+                                    color = Color(0xFFB4BCC8).copy(alpha = 0.22f * depth),
+                                    style = Stroke(width = (rx * rng.range(0.008f, 0.015f)).coerceAtLeast(0.7f), cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+                        repeat(rng.intRange(4, 8)) {
+                            val rp = rotateSpherePoint(latLonToSphere(rng.range(-1.0f, 1.0f), rng.range(-1.3f, 1.3f)), rotY, rotX)
+                            if (rp.z > 0.12f) {
+                                val fr = (rx * rng.range(0.010f, 0.020f)).coerceAtLeast(0.8f)
+                                drawOval(
+                                    color = Color(0xFFDDE4EE).copy(alpha = 0.28f * rp.z),
+                                    topLeft = Offset(center.x + rp.x * rx * 0.93f - fr, center.y + rp.y * ry * 0.93f - fr),
+                                    size = Size(fr * 2f * (0.5f + 0.5f * rp.z), fr * 2f)
+                                )
+                            }
+                        }
+                    }
+
+                    TasbihMaterial.TURQUOISE -> {
+                        // Subtle unique 3D-rotated natural mineral hairlines & flecks gliding across the real stone photo
+                        val hairlineCount = if (slot % 3 == 0) 2 else 1
+                        repeat(hairlineCount) {
+                            var lat = rng.range(-0.82f, 0.82f)
+                            var lon = rng.range(-1.25f, 1.25f)
+                            var ang = rng.range(0f, (PI * 2).toFloat())
+                            detailPath.reset()
+                            var started = false
+                            var avgZ = 0f
+                            var vis = 0
+                            repeat(rng.intRange(3, 5)) {
+                                ang += rng.range(-0.62f, 0.62f)
+                                lat = (lat + sin(ang) * 0.16f).coerceIn(-1.18f, 1.18f)
+                                lon += cos(ang) * 0.16f
+                                val rp = rotateSpherePoint(latLonToSphere(lat, lon), rotY, rotX)
+                                if (rp.z > 0.04f) {
+                                    val sx = center.x + rp.x * rx * 0.95f
+                                    val sy = center.y + rp.y * ry * 0.95f
+                                    if (!started) {
+                                        detailPath.moveTo(sx, sy)
+                                        started = true
+                                    } else {
+                                        detailPath.lineTo(sx, sy)
+                                    }
+                                    avgZ += rp.z
+                                    vis += 1
+                                }
+                            }
+                            if (started && vis > 1) {
+                                val depth = (avgZ / vis).coerceIn(0.2f, 1f)
+                                drawPath(
+                                    path = detailPath,
+                                    color = Color(0xFF0A141A).copy(alpha = 0.34f * depth),
+                                    style = Stroke(width = (rx * rng.range(0.010f, 0.017f)).coerceAtLeast(0.75f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                            }
+                        }
+                        repeat(rng.intRange(2, 5)) {
+                            val rp = rotateSpherePoint(latLonToSphere(rng.range(-0.95f, 0.95f), rng.range(-1.2f, 1.2f)), rotY, rotX)
+                            if (rp.z > 0.10f) {
+                                val fr = (rx * rng.range(0.009f, 0.018f)).coerceAtLeast(0.75f)
+                                drawOval(
+                                    color = Color(0xFF0C151B).copy(alpha = 0.32f * rp.z),
+                                    topLeft = Offset(center.x + rp.x * rx * 0.94f - fr, center.y + rp.y * ry * 0.94f - fr),
+                                    size = Size(fr * 2f * (0.5f + 0.5f * rp.z), fr * 2f)
+                                )
+                            }
+                        }
+                    }
+
+                    TasbihMaterial.AMBER -> Unit // Handled directly by drawAmberBead
+                }
+
+                // 3. Anchored soft rim AO falloff so rotating texture feels tightly wrapped on a 3D sphere
+                drawOval(
+                    brush = Brush.radialGradient(
+                        0.0f to Color.Transparent,
+                        0.76f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = if (material == TasbihMaterial.OLTU_STONE) 0.24f else 0.32f),
+                        center = center,
+                        radius = maxOf(rx, ry)
+                    ),
+                    topLeft = Offset(center.x - rx, center.y - ry),
+                    size = Size(rx * 2f, ry * 2f)
+                )
+            }
+        }
+    }
+
+    /**
      * Evaluates the smooth lateral pendulum sway offset at any vertical position [y] along the strand.
      * Upper and lower ends stay lightly anchored so the cord curves naturally like a held string of beads.
      */
@@ -1089,40 +1340,411 @@ internal object TasbihTurquoiseRenderer {
         return baseSwayPx * envelope
     }
 
+    private data class CordPalette(
+        val grooveColor: Color,
+        val rimColor: Color,
+        val baseColor: Color,
+        val litColor: Color,
+        val sheenColor: Color,
+        val bounceColor: Color,
+        val fiberColor: Color
+    )
+
+    private fun cordPaletteFor(material: TasbihMaterial): CordPalette = when (material) {
+        TasbihMaterial.KUKA_WOOD -> CordPalette(
+            grooveColor = Color(0xFF1B0F07),
+            rimColor = Color(0xFF422612),
+            baseColor = Color(0xFF7B4F2B),
+            litColor = Color(0xFFBC8A55),
+            sheenColor = Color(0xFFEBD0A8),
+            bounceColor = Color(0xFF9E5F30),
+            fiberColor = Color(0xFFEBD6B8)
+        )
+
+        TasbihMaterial.AMBER -> CordPalette(
+            grooveColor = Color(0xFF1A0902),
+            rimColor = Color(0xFF3A1604),
+            baseColor = Color(0xFF6B310B),
+            litColor = Color(0xFFAB5E1E),
+            sheenColor = Color(0xFFE8AE5A),
+            bounceColor = Color(0xFFE28A20),
+            fiberColor = Color(0xFFF2C87E)
+        )
+
+        TasbihMaterial.OLTU_STONE -> CordPalette(
+            grooveColor = Color(0xFF080A0D),
+            rimColor = Color(0xFF1C2029),
+            baseColor = Color(0xFF3C4350),
+            litColor = Color(0xFF768193),
+            sheenColor = Color(0xFFC8D0DC),
+            bounceColor = Color(0xFF5D677A),
+            fiberColor = Color(0xFFC2CAD8)
+        )
+
+        TasbihMaterial.TURQUOISE -> CordPalette(
+            grooveColor = Color(0xFF0C1822),
+            rimColor = Color(0xFF1C3040),
+            baseColor = Color(0xFF3E617A),
+            litColor = Color(0xFF78A8C8),
+            sheenColor = Color(0xFFD6EEFC),
+            bounceColor = Color(0xFF28BCE6),
+            fiberColor = Color(0xFFC2E6FA)
+        )
+    }
+
     /**
-     * Draws the full-height braided/twisted cord bent gently along the live pendulum sway curve.
+     * Draws a crisp, resolution-independent 3D multi-ply twisted silk tasbih cord bent smoothly
+     * along the live pendulum sway curve, complete with a scalloped braid silhouette, interlocking
+     * helical S-twist plies, spun micro-filaments, subtle stray silk fibers, cylindrical shading,
+     * and dynamic bead-hole contact occlusion & reflected bead color bounce.
      */
-    fun DrawScope.drawCurvedCord(
-        cordBitmap: ImageBitmap,
+    fun DrawScope.drawRealisticCord(
+        material: TasbihMaterial,
         cx: Float,
         canvasH: Float,
         cordWidthPx: Float,
-        baseSwayPx: Float
+        baseSwayPx: Float,
+        upperBeadBottomY: Float? = null,
+        lowerBeadTopY: Float? = null,
+        movingBeadTopY: Float? = null,
+        movingBeadBottomY: Float? = null,
+        drawAmbientHalo: Boolean = true
     ) {
-        val cw = cordWidthPx.roundToInt().coerceAtLeast(2)
-        val safeSrcW = cordBitmap.width.coerceAtLeast(1)
-        val sliceH = 14f // Smooth curved ribbon slices with minimal draw calls
-        val aspect = cordBitmap.height.toFloat() / safeSrcW.toFloat()
-        val fullTileH = (cw * aspect).coerceAtLeast(48f)
+        if (canvasH <= 2f || cordWidthPx <= 0.5f || !canvasH.isFinite() || !cordWidthPx.isFinite()) return
 
-        var y = 0f
-        while (y < canvasH + sliceH) {
-            val midY = y + sliceH * 0.5f
-            val sx = cx + swayAtY(midY, canvasH, baseSwayPx)
-            val srcOffsetY = (((y % fullTileH) / fullTileH) * cordBitmap.height)
-                .roundToInt()
-                .coerceIn(0, (cordBitmap.height - 1).coerceAtLeast(0))
-            val srcSliceH = ((sliceH / fullTileH) * cordBitmap.height)
-                .roundToInt()
-                .coerceIn(1, (cordBitmap.height - srcOffsetY).coerceAtLeast(1))
-            drawImage(
-                image = cordBitmap,
-                srcOffset = IntOffset(0, srcOffsetY),
-                srcSize = IntSize(safeSrcW, srcSliceH),
-                dstOffset = IntOffset((sx - cw / 2f).roundToInt(), y.roundToInt()),
-                dstSize = IntSize(cw, sliceH.roundToInt().coerceAtLeast(1) + 1)
+        val palette = cordPaletteFor(material)
+        val cordW = cordWidthPx.coerceAtLeast(3.5f)
+        val halfW = cordW * 0.5f
+        val twistPitch = (cordW * 1.48f).coerceAtLeast(6.0f)
+        val dyDrop = cordW * 0.72f // Authentic diagonal S-twist slant (top-left -> bottom-right)
+        val bulge = cordW * 0.082f
+        val twoPiOverPitch = (2.0 * PI / twistPitch).toFloat()
+        val polyStep = (twistPitch * 0.22f).coerceIn(2.2f, 6.0f)
+        val eps = 2.0f
+
+        fun centerXAt(y: Float): Float = cx + swayAtY(y, canvasH, baseSwayPx)
+
+        // Returns outward right-pointing unit normal (nx, ny) perpendicular to the curving cord
+        fun rightNormalAt(y: Float): Offset {
+            val dx = swayAtY(y + eps, canvasH, baseSwayPx) - swayAtY(y - eps, canvasH, baseSwayPx)
+            val dy = eps * 2f
+            val invLen = 1f / sqrt(dx * dx + dy * dy).coerceAtLeast(1e-4f)
+            return Offset(dy * invLen, -dx * invLen)
+        }
+
+        val yStart = -twistPitch * 0.6f
+        val yEnd = canvasH + twistPitch * 0.6f
+
+        // Pre-sample scalloped silhouette and smooth continuous shading guide paths
+        val count = (((yEnd - yStart) / polyStep).toInt() + 2).coerceAtLeast(2)
+        val rightEdgeXs = FloatArray(count)
+        val rightEdgeYs = FloatArray(count)
+        val leftEdgeXs = FloatArray(count)
+        val leftEdgeYs = FloatArray(count)
+
+        val corePath = Path()
+        val leftRimPath = Path()
+        val litBandPath = Path()
+        val rightShadowPath = Path()
+        val rightBouncePath = Path()
+
+        var idx = 0
+        var y = yStart
+        while (idx < count) {
+            val sampleY = y.coerceAtMost(yEnd)
+            val mx = centerXAt(sampleY)
+            val n = rightNormalAt(sampleY)
+
+            val leftWave = 0.5f + 0.5f * sin(sampleY * twoPiOverPitch)
+            val rightWave = 0.5f + 0.5f * sin((sampleY - dyDrop) * twoPiOverPitch)
+            val lOff = -(halfW + bulge * leftWave)
+            val rOff = halfW + bulge * rightWave
+
+            leftEdgeXs[idx] = mx + n.x * lOff
+            leftEdgeYs[idx] = sampleY + n.y * lOff
+            rightEdgeXs[idx] = mx + n.x * rOff
+            rightEdgeYs[idx] = sampleY + n.y * rOff
+
+            if (idx == 0) {
+                corePath.moveTo(mx, sampleY)
+                leftRimPath.moveTo(mx + n.x * (-halfW * 0.86f), sampleY + n.y * (-halfW * 0.86f))
+                litBandPath.moveTo(mx + n.x * (-halfW * 0.28f), sampleY + n.y * (-halfW * 0.28f))
+                rightShadowPath.moveTo(mx + n.x * (halfW * 0.62f), sampleY + n.y * (halfW * 0.62f))
+                rightBouncePath.moveTo(mx + n.x * (halfW * 0.90f), sampleY + n.y * (halfW * 0.90f))
+            } else {
+                corePath.lineTo(mx, sampleY)
+                leftRimPath.lineTo(mx + n.x * (-halfW * 0.86f), sampleY + n.y * (-halfW * 0.86f))
+                litBandPath.lineTo(mx + n.x * (-halfW * 0.28f), sampleY + n.y * (-halfW * 0.28f))
+                rightShadowPath.lineTo(mx + n.x * (halfW * 0.62f), sampleY + n.y * (halfW * 0.62f))
+                rightBouncePath.lineTo(mx + n.x * (halfW * 0.90f), sampleY + n.y * (halfW * 0.90f))
+            }
+
+            idx += 1
+            y += polyStep
+        }
+
+        val silhouettePath = Path().apply {
+            moveTo(rightEdgeXs[0], rightEdgeYs[0])
+            for (i in 1 until count) {
+                lineTo(rightEdgeXs[i], rightEdgeYs[i])
+            }
+            for (i in count - 1 downTo 0) {
+                lineTo(leftEdgeXs[i], leftEdgeYs[i])
+            }
+            close()
+        }
+
+        // Layer 1: Soft ambient separation behind the cord
+        if (drawAmbientHalo) {
+            drawPath(
+                path = corePath,
+                color = Color.Black.copy(alpha = 0.55f),
+                style = Stroke(width = cordW * 2.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
-            y += sliceH
+            drawPath(
+                path = corePath,
+                color = palette.bounceColor.copy(alpha = 0.08f),
+                style = Stroke(width = cordW * 1.45f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+
+        // Layer 2: Base woven cord body
+        drawPath(path = silhouettePath, color = palette.baseColor)
+
+        // Layer 3: Clipped 3D helical plies, spun micro-filaments, cylindrical wrap & bead-hole AO
+        clipPath(silhouettePath) {
+            val twistPath = Path()
+            val grooveStrokeW = (cordW * 0.24f).coerceAtLeast(1.1f)
+            val plyBodyStrokeW = (cordW * 0.68f).coerceAtLeast(2.2f)
+            val plyLitStrokeW = (cordW * 0.34f).coerceAtLeast(1.2f)
+            val microStrokeW = (cordW * 0.068f).coerceAtLeast(0.55f)
+            val specStrokeW = (cordW * 0.145f).coerceAtLeast(0.75f)
+            val aoWrapStrokeW = (cordW * 0.20f).coerceAtLeast(0.9f)
+
+            var twistIdx = ((yStart - dyDrop) / twistPitch).toInt() - 1
+            val maxTwistIdx = ((yEnd + dyDrop) / twistPitch).toInt() + 1
+
+            while (twistIdx <= maxTwistIdx) {
+                val baseY = twistIdx * twistPitch
+                // Subtle deterministic micro-variation so adjacent twists feel organically spun
+                val hVal = (((twistIdx * 374761393) xor (twistIdx ushr 13)) and 0x7FFFFFFF) / 2147483647f
+                val jitterY = (hVal - 0.5f) * cordW * 0.045f
+                val sheenScale = 0.84f + hVal * 0.32f
+
+                // Helper to place a point along the helical S-twist curve at normalized u in [-1..1]
+                fun pt(u: Float, yOff: Float): Offset {
+                    val py = baseY + jitterY + yOff + dyDrop * (u * 0.5f + 0.5f)
+                    val mx = centerXAt(py)
+                    val n = rightNormalAt(py)
+                    val r = halfW * 1.18f * u
+                    return Offset(mx + n.x * r, py + n.y * r)
+                }
+
+                // 3a. Deep helical groove crease separating adjacent twisted strands
+                val g0 = pt(-1.05f, -twistPitch * 0.44f)
+                val gm = pt(0.0f, -twistPitch * 0.44f - cordW * 0.06f)
+                val g1 = pt(1.05f, -twistPitch * 0.44f)
+                twistPath.reset()
+                twistPath.moveTo(g0.x, g0.y)
+                twistPath.quadraticTo(gm.x, gm.y, g1.x, g1.y)
+                drawPath(
+                    path = twistPath,
+                    color = palette.grooveColor.copy(alpha = 0.88f),
+                    style = Stroke(width = grooveStrokeW, cap = StrokeCap.Round)
+                )
+
+                // 3b. Rounded helical ply core wrapping cleanly around the cylinder
+                val b0 = pt(-1.05f, 0.0f)
+                val bm = pt(0.0f, -cordW * 0.045f)
+                val b1 = pt(1.05f, 0.0f)
+                twistPath.reset()
+                twistPath.moveTo(b0.x, b0.y)
+                twistPath.quadraticTo(bm.x, bm.y, b1.x, b1.y)
+                drawPath(
+                    path = twistPath,
+                    color = palette.baseColor,
+                    style = Stroke(width = plyBodyStrokeW, cap = StrokeCap.Round)
+                )
+
+                // 3c. Lit upper-left crest of the rounded ply
+                val l0 = pt(-0.92f, -twistPitch * 0.055f)
+                val lm = pt(-0.18f, -twistPitch * 0.065f - cordW * 0.05f)
+                val l1 = pt(0.62f, -twistPitch * 0.02f)
+                twistPath.reset()
+                twistPath.moveTo(l0.x, l0.y)
+                twistPath.quadraticTo(lm.x, lm.y, l1.x, l1.y)
+                drawPath(
+                    path = twistPath,
+                    color = palette.litColor.copy(alpha = 0.80f),
+                    style = Stroke(width = plyLitStrokeW, cap = StrokeCap.Round)
+                )
+
+                // 3d. Spun parallel micro-filament texture lines inside each ply
+                for (f in -1..1 step 2) {
+                    val fOff = f * twistPitch * 0.145f
+                    val f0 = pt(-0.95f, fOff)
+                    val fm = pt(-0.08f, fOff - cordW * 0.04f)
+                    val f1 = pt(0.92f, fOff + cordW * 0.01f)
+                    twistPath.reset()
+                    twistPath.moveTo(f0.x, f0.y)
+                    twistPath.quadraticTo(fm.x, fm.y, f1.x, f1.y)
+                    drawPath(
+                        path = twistPath,
+                        color = if (f < 0) {
+                            palette.sheenColor.copy(alpha = 0.24f * sheenScale)
+                        } else {
+                            palette.grooveColor.copy(alpha = 0.30f)
+                        },
+                        style = Stroke(width = microStrokeW, cap = StrokeCap.Round)
+                    )
+                }
+
+                // 3e. Crisp silk specular catchlight peaking on the studio upper-left flank
+                val s0 = pt(-0.62f, -twistPitch * 0.09f)
+                val sm = pt(-0.22f, -twistPitch * 0.12f - cordW * 0.03f)
+                val s1 = pt(0.28f, -twistPitch * 0.07f)
+                twistPath.reset()
+                twistPath.moveTo(s0.x, s0.y)
+                twistPath.quadraticTo(sm.x, sm.y, s1.x, s1.y)
+                drawPath(
+                    path = twistPath,
+                    color = palette.sheenColor.copy(alpha = (0.44f * sheenScale).coerceIn(0.28f, 0.62f)),
+                    style = Stroke(width = specStrokeW, cap = StrokeCap.Round)
+                )
+
+                // 3f. Deep wrap-around ambient occlusion tucked on the dark right side of each groove
+                val a0 = pt(0.32f, -twistPitch * 0.36f)
+                val a1 = pt(1.06f, -twistPitch * 0.38f)
+                twistPath.reset()
+                twistPath.moveTo(a0.x, a0.y)
+                twistPath.lineTo(a1.x, a1.y)
+                drawPath(
+                    path = twistPath,
+                    color = palette.grooveColor.copy(alpha = 0.48f),
+                    style = Stroke(width = aoWrapStrokeW, cap = StrokeCap.Round)
+                )
+
+                twistIdx += 1
+            }
+
+            // Layer 4: Continuous cylindrical lighting wrap unifying all twists into a round cord
+            drawPath(
+                path = leftRimPath,
+                color = palette.rimColor.copy(alpha = 0.46f),
+                style = Stroke(width = cordW * 0.24f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = litBandPath,
+                color = palette.litColor.copy(alpha = 0.18f),
+                style = Stroke(width = cordW * 0.38f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = rightShadowPath,
+                color = palette.grooveColor.copy(alpha = 0.56f),
+                style = Stroke(width = cordW * 0.56f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = rightBouncePath,
+                color = palette.bounceColor.copy(alpha = 0.20f),
+                style = Stroke(width = cordW * 0.16f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+
+            // Layer 5: Dynamic bead-hole contact occlusion & subtle reflected bead tint
+            fun drawExitFromUpperBead(contactY: Float) {
+                if (contactY < -cordW * 3f || contactY > canvasH + cordW * 3f) return
+                val bounceLen = cordW * 2.2f
+                val shadowLen = cordW * 1.35f
+                val rectLeft = centerXAt(contactY + bounceLen * 0.5f) - cordW * 1.4f
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to palette.bounceColor.copy(alpha = 0.28f),
+                        0.45f to palette.bounceColor.copy(alpha = 0.10f),
+                        1.0f to Color.Transparent,
+                        startY = contactY - 2f,
+                        endY = contactY + bounceLen
+                    ),
+                    topLeft = Offset(rectLeft, contactY - 2f),
+                    size = Size(cordW * 2.8f, bounceLen + 2f)
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.88f),
+                        0.32f to Color.Black.copy(alpha = 0.42f),
+                        1.0f to Color.Transparent,
+                        startY = contactY - 2f,
+                        endY = contactY + shadowLen
+                    ),
+                    topLeft = Offset(rectLeft, contactY - 2f),
+                    size = Size(cordW * 2.8f, shadowLen + 2f)
+                )
+            }
+
+            fun drawEntryToLowerBead(contactY: Float) {
+                if (contactY < -cordW * 3f || contactY > canvasH + cordW * 3f) return
+                val bounceLen = cordW * 1.85f
+                val shadowLen = cordW * 1.0f
+                val rectLeft = centerXAt(contactY - bounceLen * 0.5f) - cordW * 1.4f
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.55f to palette.bounceColor.copy(alpha = 0.10f),
+                        1.0f to palette.bounceColor.copy(alpha = 0.24f),
+                        startY = contactY - bounceLen,
+                        endY = contactY + 2f
+                    ),
+                    topLeft = Offset(rectLeft, contactY - bounceLen),
+                    size = Size(cordW * 2.8f, bounceLen + 2f)
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.60f to Color.Black.copy(alpha = 0.30f),
+                        1.0f to Color.Black.copy(alpha = 0.76f),
+                        startY = contactY - shadowLen,
+                        endY = contactY + 2f
+                    ),
+                    topLeft = Offset(rectLeft, contactY - shadowLen),
+                    size = Size(cordW * 2.8f, shadowLen + 2f)
+                )
+            }
+
+            upperBeadBottomY?.let { drawExitFromUpperBead(it) }
+            lowerBeadTopY?.let { drawEntryToLowerBead(it) }
+            movingBeadTopY?.let { drawEntryToLowerBead(it) }
+            movingBeadBottomY?.let { drawExitFromUpperBead(it) }
+        }
+
+        // Layer 6: Ultra-fine soft stray silk fuzz along the outer edges for tactile macro realism
+        val fuzzStrokeW = (cordW * 0.042f).coerceIn(0.45f, 0.95f)
+        var fuzzIdx = (yStart / (twistPitch * 1.7f)).toInt()
+        val maxFuzzIdx = (yEnd / (twistPitch * 1.7f)).toInt()
+        while (fuzzIdx <= maxFuzzIdx) {
+            val h = (((fuzzIdx * 668265263) xor (fuzzIdx ushr 11)) and 0x7FFFFFFF) / 2147483647f
+            if (h > 0.38f) {
+                val fy = fuzzIdx * twistPitch * 1.7f + (h - 0.5f) * twistPitch * 0.8f
+                if (fy in 0f..canvasH) {
+                    val side = if (((fuzzIdx * 1103515245) and 1) == 0) -1f else 1f
+                    val mx = centerXAt(fy)
+                    val n = rightNormalAt(fy)
+                    val edgeOff = side * (halfW + bulge * 0.55f)
+                    val startPt = Offset(mx + n.x * edgeOff, fy + n.y * edgeOff)
+                    val outLen = cordW * (0.09f + (h - 0.38f) * 0.16f)
+                    val dirY = if (h > 0.68f) -1f else 1f
+                    val endPt = Offset(
+                        startPt.x + n.x * side * outLen,
+                        startPt.y + n.y * side * outLen + dirY * cordW * 0.24f
+                    )
+                    drawLine(
+                        color = palette.fiberColor.copy(alpha = if (side < 0f) 0.20f else 0.11f),
+                        start = startPt,
+                        end = endPt,
+                        strokeWidth = fuzzStrokeW,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            fuzzIdx += 1
         }
     }
 }
+

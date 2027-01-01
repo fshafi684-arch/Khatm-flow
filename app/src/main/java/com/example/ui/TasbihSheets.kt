@@ -458,7 +458,7 @@ private fun MaterialPreviewCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cordBitmap = ImageBitmap.imageResource(material.cordDrawableRes)
+    val beadBitmaps = material.beadVariantDrawables.map { ImageBitmap.imageResource(it) }
     val shape = RoundedCornerShape(16.dp)
 
     Column(
@@ -483,14 +483,6 @@ private fun MaterialPreviewCard(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 if (size.width <= 2f || size.height <= 2f) return@Canvas
                 val cx = size.width / 2f
-                val cordW = (size.width * 0.028f).coerceAtLeast(3f).roundToInt()
-                val cordX = (cx - cordW / 2f).roundToInt()
-                drawImage(
-                    image = cordBitmap,
-                    dstOffset = IntOffset(cordX, 0),
-                    dstSize = IntSize(cordW, size.height.roundToInt().coerceAtLeast(1))
-                )
-
                 val beadW = size.width * when (material) {
                     TasbihMaterial.AMBER -> 0.28f
                     TasbihMaterial.TURQUOISE -> 0.30f
@@ -499,23 +491,59 @@ private fun MaterialPreviewCard(
                 val beadH = beadW * material.beadHeightToWidth
                 val mid = size.height * 0.50f
                 val centers = listOf(mid - beadH * 1.04f, mid, mid + beadH * 1.12f)
+                val previewCordW = (size.width * 0.036f).coerceAtLeast(4.5f)
+                with(TasbihTurquoiseRenderer) {
+                    drawRealisticCord(
+                        material = material,
+                        cx = cx,
+                        canvasH = size.height,
+                        cordWidthPx = previewCordW,
+                        baseSwayPx = 0f,
+                        upperBeadBottomY = centers[1] + beadH * 0.48f,
+                        lowerBeadTopY = centers[2] - beadH * 0.48f,
+                        drawAmbientHalo = false
+                    )
+                }
                 centers.forEachIndexed { idx, cy ->
-                    // Show distinct per-bead details for every material in the preview card!
                     val previewSlot = when (idx) {
                         0 -> 3
                         1 -> 1
                         else -> 6
                     }
-                    with(TasbihTurquoiseRenderer) {
-                        drawMaterialBead3D(
-                            material = material,
-                            slot = previewSlot,
-                            cx = cx,
-                            topY = cy - beadH / 2f,
-                            pw = beadW,
-                            ph = beadH,
-                            canvasH = size.height
-                        )
+                    if (material == TasbihMaterial.AMBER) {
+                        with(TasbihTurquoiseRenderer) {
+                            drawMaterialBead3D(
+                                material = material,
+                                slot = previewSlot,
+                                cx = cx,
+                                topY = cy - beadH / 2f,
+                                pw = beadW,
+                                ph = beadH,
+                                canvasH = size.height
+                            )
+                        }
+                    } else {
+                        val sprite = if (beadBitmaps.size >= 5) {
+                            when (idx) {
+                                0 -> beadBitmaps[4] // heavily spiderweb-veined
+                                1 -> beadBitmaps[1] // luminous smooth sky-blue with softbox window
+                                else -> beadBitmaps[2] // diagonal veined
+                            }
+                        } else {
+                            beadBitmaps[idx % beadBitmaps.size]
+                        }
+                        with(TasbihTurquoiseRenderer) {
+                            drawPhotorealisticBead3D(
+                                material = material,
+                                bitmap = sprite,
+                                slot = previewSlot,
+                                cx = cx,
+                                topY = cy - beadH / 2f,
+                                pw = beadW,
+                                ph = beadH,
+                                canvasH = size.height
+                            )
+                        }
                     }
                 }
             }

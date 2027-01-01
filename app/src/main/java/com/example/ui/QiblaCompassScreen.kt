@@ -78,6 +78,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
 import com.example.data.OverpassMosquesRepository
 import com.example.domain.LocationHelper
@@ -204,18 +210,32 @@ fun QiblaCompassScreen(
         }
     }
 
-    // Live hardware compass sensor listener with automatic runtime fallback and DisplayManager rotation remapping
-    DisposableEffect(context) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Live hardware compass sensor listener:
+    // - Re-registers automatically on ON_RESUME / unregisters on ON_PAUSE
+    // - Runs Rotation Vector alongside Accelerometer+Magnetometer (+ Geomagnetic RV / legacy Orientation)
+    // - Automatically fails over to raw Accel+Mag if Rotation Vector emits zeros or freezes on an OEM ROM
+    // - Uses DisplayManager rotation remapping across API 24-37+
+    DisposableEffect(context, lifecycleOwner) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val rotationVector = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         val geoRotationVector = sensorManager.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
         val accel = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val magnet = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+        @Suppress("DEPRECATION")
+        val legacyOrientation = sensorManager.getDefaultSensor(Sensor.TYPE_ORIENTATION)
 
-        if (rotationVector == null && geoRotationVector == null && (accel == null || magnet == null)) {
+        val hasAnyCompassSensor = rotationVector != null ||
+            geoRotationVector != null ||
+            (accel != null && magnet != null) ||
+            legacyOrientation != null
+
+        if (!hasAnyCompassSensor) {
             sensorAvailable = false
             return@DisposableEffect onDispose {}
         }
+        sensorAvailable = true
 
         val handler = Handler(Looper.getMainLooper())
         val gravity = FloatArray(3)
@@ -224,21 +244,36 @@ fun QiblaCompassScreen(
         var hasGeomagnetic = false
         var smoothedAzimuth = Float.NaN
         var receivedHeadingEvent = false
-        var fallbackRegistered = false
+        var lastPrimaryVectorMs = 0L
         var uprightMode = false
         val rotationMatrix = FloatArray(9)
         val remappedMatrix = FloatArray(9)
         val orientationAngles = FloatArray(3)
 
+        fun applyAzimuthDegrees(magneticAzimuthDeg: Float) {
+            if (magneticAzimuthDeg.isNaN() || magneticAzimuthDeg.isInfinite()) return
+            val trueAzimuth = (magneticAzimuthDeg + currentDeclination + 360f) % 360f
+            smoothedAzimuth = if (smoothedAzimuth.isNaN()) {
+                trueAzimuth
+            } else {
+                val delta = QiblaCalculator.shortestAngleDelta(smoothedAzimuth, trueAzimuth)
+                (smoothedAzimuth + delta * 0.24f + 360f) % 360f
+            }
+            receivedHeadingEvent = true
+            sensorTimedOut = false
+            hasSensorReading = true
+            deviceAzimuthDeg = smoothedAzimuth
+        }
+
         fun updateHeadingFromRotationMatrix() {
-            // Check tilt angle relative to world vertical (rotationMatrix[8] == cos(tilt))
-            val zComponent = abs(rotationMatrix[8])
-            if (zComponent < 0.30f) {
+            // Smooth tilt hysteresis so holding the phone normally (0°-70°) never jumps axes
+            val zComp = abs(rotationMatrix[8])
+            if (zComp < 0.25f) {
                 uprightMode = true
-            } else if (zComponent > 0.50f) {
+            } else if (zComp > 0.42f) {
                 uprightMode = false
             }
-            isPhoneTilted = zComponent < 0.50f
+            isPhoneTilted = zComp < 0.35f
 
             val rotation = view.display?.rotation
                 ?: context.getSystemService(DisplayManager::class.java)
@@ -265,57 +300,77 @@ fun QiblaCompassScreen(
                 return
             }
             SensorManager.getOrientation(remappedMatrix, orientationAngles)
-            val rawAzimuthRad = orientationAngles[0]
-            if (rawAzimuthRad.isNaN() || rawAzimuthRad.isInfinite()) return
-
-            val magneticAzimuth = Math.toDegrees(rawAzimuthRad.toDouble()).toFloat()
-            val trueAzimuth = (magneticAzimuth + currentDeclination + 360f) % 360f
-
-            smoothedAzimuth = if (smoothedAzimuth.isNaN()) {
-                trueAzimuth
-            } else {
-                val delta = QiblaCalculator.shortestAngleDelta(smoothedAzimuth, trueAzimuth)
-                (smoothedAzimuth + delta * 0.22f + 360f) % 360f
-            }
-
-            receivedHeadingEvent = true
-            sensorTimedOut = false
-            hasSensorReading = true
-            deviceAzimuthDeg = smoothedAzimuth
+            val magneticAzimuth = Math.toDegrees(orientationAngles[0].toDouble()).toFloat()
+            applyAzimuthDegrees(magneticAzimuth)
         }
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
                 when (event.sensor.type) {
                     Sensor.TYPE_ROTATION_VECTOR,
                     Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR -> {
-                        val values = if (event.values.size > 4) {
-                            event.values.copyOfRange(0, 4)
-                        } else {
-                            event.values
+                        if (event.values.size < 3) return
+                        val x = event.values[0]
+                        val y = event.values[1]
+                        val z = event.values[2]
+                        val normSq = x * x + y * y + z * z
+                        // Reject degenerate zero/NaN vectors emitted by some OEMs without gyroscope fusion
+                        if (!normSq.isFinite() || (normSq < 1e-6f && event.values.getOrElse(3) { 0f } == 0f)) {
+                            return
                         }
                         runCatching {
-                            SensorManager.getRotationMatrixFromVector(rotationMatrix, values)
+                            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
                         }.onSuccess {
+                            if (event.sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
+                                lastPrimaryVectorMs = nowMs
+                            } else if (nowMs - lastPrimaryVectorMs < 1200L) {
+                                return@onSuccess
+                            }
                             updateHeadingFromRotationMatrix()
                         }
                     }
                     Sensor.TYPE_ACCELEROMETER -> {
-                        if (event.values.size >= 3) {
+                        if (event.values.size < 3) return
+                        if (!hasGravity) {
                             System.arraycopy(event.values, 0, gravity, 0, 3)
                             hasGravity = true
-                            if (hasGeomagnetic && SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)) {
-                                updateHeadingFromRotationMatrix()
-                            }
+                        } else {
+                            val alpha = 0.80f
+                            gravity[0] = alpha * gravity[0] + (1f - alpha) * event.values[0]
+                            gravity[1] = alpha * gravity[1] + (1f - alpha) * event.values[1]
+                            gravity[2] = alpha * gravity[2] + (1f - alpha) * event.values[2]
+                        }
+                        val rvActive = (nowMs - lastPrimaryVectorMs) < 1200L
+                        if (!rvActive && hasGeomagnetic &&
+                            SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)
+                        ) {
+                            updateHeadingFromRotationMatrix()
                         }
                     }
                     Sensor.TYPE_MAGNETIC_FIELD -> {
-                        if (event.values.size >= 3) {
+                        if (event.values.size < 3) return
+                        if (!hasGeomagnetic) {
                             System.arraycopy(event.values, 0, geomagnetic, 0, 3)
                             hasGeomagnetic = true
-                            if (hasGravity && SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)) {
-                                updateHeadingFromRotationMatrix()
-                            }
+                        } else {
+                            val alpha = 0.72f
+                            geomagnetic[0] = alpha * geomagnetic[0] + (1f - alpha) * event.values[0]
+                            geomagnetic[1] = alpha * geomagnetic[1] + (1f - alpha) * event.values[1]
+                            geomagnetic[2] = alpha * geomagnetic[2] + (1f - alpha) * event.values[2]
+                        }
+                        val rvActive = (nowMs - lastPrimaryVectorMs) < 1200L
+                        if (!rvActive && hasGravity &&
+                            SensorManager.getRotationMatrix(rotationMatrix, null, gravity, geomagnetic)
+                        ) {
+                            updateHeadingFromRotationMatrix()
+                        }
+                    }
+                    @Suppress("DEPRECATION")
+                    Sensor.TYPE_ORIENTATION -> {
+                        val rvActive = (nowMs - lastPrimaryVectorMs) < 1200L
+                        if (!rvActive && !(hasGravity && hasGeomagnetic) && event.values.isNotEmpty()) {
+                            applyAzimuthDegrees(event.values[0])
                         }
                     }
                 }
@@ -331,44 +386,58 @@ fun QiblaCompassScreen(
             }
         }
 
-        val fallbackRunnable = Runnable {
-            if (!receivedHeadingEvent && !fallbackRegistered) {
-                fallbackRegistered = true
-                geoRotationVector?.let {
-                    sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI)
-                }
-                if (accel != null && magnet != null) {
-                    sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
-                    sensorManager.registerListener(listener, magnet, SensorManager.SENSOR_DELAY_UI)
-                }
-            }
-        }
-
         val timeoutRunnable = Runnable {
             if (!receivedHeadingEvent) {
                 sensorTimedOut = true
             }
         }
 
-        if (rotationVector != null) {
-            sensorManager.registerListener(listener, rotationVector, SensorManager.SENSOR_DELAY_UI)
-            handler.postDelayed(fallbackRunnable, 1200L)
-        } else {
-            fallbackRegistered = true
+        var isRegistered = false
+        fun registerAllSensors() {
+            if (isRegistered) return
+            isRegistered = true
+            rotationVector?.let {
+                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
+            }
             geoRotationVector?.let {
-                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI)
+                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME)
             }
             if (accel != null && magnet != null) {
-                sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
-                sensorManager.registerListener(listener, magnet, SensorManager.SENSOR_DELAY_UI)
+                sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_GAME)
+                sensorManager.registerListener(listener, magnet, SensorManager.SENSOR_DELAY_GAME)
+            }
+            if (rotationVector == null && geoRotationVector == null && (accel == null || magnet == null)) {
+                legacyOrientation?.let {
+                    sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI)
+                }
+            }
+            handler.removeCallbacks(timeoutRunnable)
+            if (!receivedHeadingEvent) {
+                handler.postDelayed(timeoutRunnable, 3500L)
             }
         }
-        handler.postDelayed(timeoutRunnable, 3000L)
 
-        onDispose {
-            handler.removeCallbacks(fallbackRunnable)
+        fun unregisterAllSensors() {
+            if (!isRegistered) return
+            isRegistered = false
             handler.removeCallbacks(timeoutRunnable)
             sensorManager.unregisterListener(listener)
+        }
+
+        registerAllSensors()
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> registerAllSensors()
+                Lifecycle.Event.ON_PAUSE -> unregisterAllSensors()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregisterAllSensors()
         }
     }
 
@@ -521,6 +590,7 @@ fun QiblaCompassScreen(
             )
 
             // Precision 60-Tick White Compass Dial with Outer N/E/S/W, Coral North Pointer & Green Qibla Needle
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -726,6 +796,7 @@ fun QiblaCompassScreen(
                     textColor = cardinalTextColor,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
             }
 
             // Bottom Bearing Readout (Reference 1 style: label + bold degree number + concise guidance)

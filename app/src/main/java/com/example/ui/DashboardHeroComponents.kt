@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Explore
@@ -186,7 +185,7 @@ fun DashboardCurvedPrayerHero(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(15.dp),
                             color = Color.White.copy(alpha = 0.16f)
                         ) {
                             Box(
@@ -285,9 +284,9 @@ fun DashboardCurvedPrayerHero(
 
                 // Translucent Inner Live Clock & Date Card (BekalIslam-inspired)
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
+                    shape = RoundedCornerShape(25.dp),
                     color = Color.Black.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onOpenPrayerTimesSettings)
@@ -402,7 +401,7 @@ fun DashboardCurvedPrayerHero(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(
                                     if (isNext) BrushedGold.copy(alpha = 0.22f) else Color.Transparent
                                 )
@@ -464,7 +463,7 @@ fun TasbihFeatureBanner(
             .height(126.dp)
             .clickable(onClick = onClick)
             .testTag("dashboard_tasbih_banner"),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(25.dp),
         color = Color(0xFFF3E2AE),
         shadowElevation = 2.dp
     ) {
@@ -534,7 +533,9 @@ fun TasbihFeatureBanner(
 
 private data class ToolGridItem(
     val label: String,
-    val icon: ImageVector,
+    val icon: ImageVector? = null,
+    val iconRes: Int? = null,
+    val customIcon: (@Composable (Color) -> Unit)? = null,
     val iconTint: Color,
     val badgeBg: Color,
     val testTag: String,
@@ -567,7 +568,7 @@ fun EnhancedIslamicToolsGrid(
         ),
         ToolGridItem(
             label = IslamicToolsStrings.muslimAiTitle(language),
-            icon = Icons.Filled.AutoAwesome,
+            iconRes = R.drawable.ic_muslim_ai_turban,
             iconTint = Color(0xFF6D28D9),
             badgeBg = Color(0xFFEDE9FE),
             testTag = "tool_muslim_ai",
@@ -591,7 +592,7 @@ fun EnhancedIslamicToolsGrid(
         ),
         ToolGridItem(
             label = IslamicToolsStrings.tasbihTitle(language),
-            icon = Icons.Filled.TouchApp,
+            iconRes = R.drawable.ic_tasbih_hanging,
             iconTint = Color(0xFFB45309),
             badgeBg = Color(0xFFFEF3C7),
             testTag = "tool_tasbih",
@@ -599,7 +600,22 @@ fun EnhancedIslamicToolsGrid(
         ),
         ToolGridItem(
             label = IslamicToolsStrings.asmaulHusnaTitle(language),
-            icon = Icons.Filled.Stars,
+            customIcon = { tint ->
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Text(
+                        text = "الله",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = com.example.ui.theme.AmiriFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            lineHeight = 22.sp
+                        ),
+                        color = tint,
+                        maxLines = 1,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+            },
             iconTint = Color(0xFF0F766E),
             badgeBg = Color(0xFFCCFBF1),
             testTag = "tool_asmaul_husna",
@@ -641,9 +657,9 @@ fun EnhancedIslamicToolsGrid(
             ) {
                 rowItems.forEach { item ->
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(21.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
                         shadowElevation = 1.dp,
                         modifier = Modifier
                             .weight(1f)
@@ -659,19 +675,28 @@ fun EnhancedIslamicToolsGrid(
                         ) {
                             Box(contentAlignment = Alignment.TopEnd) {
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(17.dp),
                                     color = item.badgeBg
                                 ) {
                                     Box(
                                         modifier = Modifier.size(44.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = item.icon,
-                                            contentDescription = item.label,
-                                            tint = item.iconTint,
-                                            modifier = Modifier.size(23.dp)
-                                        )
+                                        when {
+                                            item.customIcon != null -> item.customIcon.invoke(item.iconTint)
+                                            item.iconRes != null -> Icon(
+                                                painter = painterResource(id = item.iconRes),
+                                                contentDescription = item.label,
+                                                tint = item.iconTint,
+                                                modifier = Modifier.size(25.dp)
+                                            )
+                                            item.icon != null -> Icon(
+                                                imageVector = item.icon,
+                                                contentDescription = item.label,
+                                                tint = item.iconTint,
+                                                modifier = Modifier.size(23.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 if (item.badgeCount > 0) {
@@ -737,9 +762,9 @@ fun RamadanCountdownTimerCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("ramadan_countdown_card"),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(25.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
     ) {
         Column(
             modifier = Modifier
@@ -836,9 +861,9 @@ private fun CountdownBoxTile(
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(17.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
         ) {
             Box(
                 modifier = Modifier

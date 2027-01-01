@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -187,7 +188,6 @@ fun DashboardScreen(
 ) {
     val strings = LocalAppStrings.current
     val isDark = LocalKhatmDarkTheme.current
-    var previewExpanded by remember { mutableStateOf(false) }
     var pageInputText by remember(summary.currentPage) {
         mutableStateOf(summary.currentPage.toString())
     }
@@ -331,9 +331,9 @@ fun DashboardScreen(
 
             // Today's Reading Section (softly dimmed & disabled when Paused)
             Surface(
-                shape = MaterialTheme.shapes.large,
+                shape = RoundedCornerShape(25.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
                 modifier = Modifier.alpha(if (summary.isPaused) 0.48f else 1f)
             ) {
                 Column(
@@ -368,7 +368,7 @@ fun DashboardScreen(
 
                         if (summary.isPaused) {
                             Surface(
-                                shape = MaterialTheme.shapes.small,
+                                shape = RoundedCornerShape(13.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Text(
@@ -381,7 +381,7 @@ fun DashboardScreen(
                         } else if (plan.splitMode == DailySplitMode.FIVE_PRAYERS && !summary.isKhatmComplete) {
                             val checkedCount = summary.prayerAssignments.count { it.isCompleted }
                             Surface(
-                                shape = MaterialTheme.shapes.small,
+                                shape = RoundedCornerShape(13.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
@@ -449,9 +449,9 @@ fun DashboardScreen(
 
             // Update Current Page Card
             Surface(
-                shape = MaterialTheme.shapes.large,
+                shape = RoundedCornerShape(25.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f))
             ) {
                 Column(
                     modifier = Modifier
@@ -509,10 +509,10 @@ fun DashboardScreen(
                                     }
                                 }
                             ),
-                            shape = MaterialTheme.shapes.medium,
+                            shape = RoundedCornerShape(19.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
                             )
                         )
 
@@ -526,7 +526,7 @@ fun DashboardScreen(
                                 .padding(top = 4.dp)
                                 .height(56.dp)
                                 .testTag("update_page_button"),
-                            shape = MaterialTheme.shapes.medium,
+                            shape = RoundedCornerShape(19.dp),
                             contentPadding = PaddingValues(horizontal = 20.dp)
                         ) {
                             Text(
@@ -537,17 +537,6 @@ fun DashboardScreen(
                     }
                 }
             }
-
-            // Collapsible Developer / Preview Time-Travel Controls at the bottom
-            PreviewControlsBar(
-                expanded = previewExpanded,
-                onToggleExpand = { previewExpanded = !previewExpanded },
-                effectiveDateIso = effectiveDateIso,
-                simulatedDayOffset = simulatedDayOffset,
-                isDark = isDark,
-                onSimulateNextDay = onSimulateNextDay,
-                onResetSimulatedDate = onResetSimulatedDate
-            )
 
             Spacer(modifier = Modifier.height(108.dp))
             } // end inner padded Column
@@ -576,11 +565,11 @@ private fun PauseScheduleCard(
     val activeBorder = if (isDark) NightSoftEmerald.copy(alpha = 0.5f) else DeepEmerald.copy(alpha = 0.45f)
 
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(19.dp),
         color = if (isPaused) activeBg else MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isPaused) activeBorder else MaterialTheme.colorScheme.outlineVariant
+            color = if (isPaused) activeBorder else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
         )
     ) {
         Row(
@@ -646,7 +635,7 @@ private fun PausedReassuranceBanner(pausedDays: Int, isDark: Boolean) {
     val iconTint = if (isDark) NightSoftEmerald else DeepEmerald
 
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(25.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
@@ -799,9 +788,9 @@ private fun SummaryProgressCard(
     }
 
     Surface(
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = RoundedCornerShape(30.dp),
         shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, (if (isDark) NightSoftGold else BrushedGold).copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, (if (isDark) NightSoftGold else BrushedGold).copy(alpha = 0.38f))
     ) {
         Box(
             modifier = Modifier
@@ -1007,9 +996,9 @@ private fun RecalibrationBanner(
     val textColor = if (isDark) NightAmberText else SoftAmberText
 
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(25.dp),
         color = bgColor,
-        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.6f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("recalibration_banner")
@@ -1059,7 +1048,7 @@ private fun RecalibrationBanner(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("recalibrate_redistribute_button"),
-                shape = MaterialTheme.shapes.medium,
+                shape = RoundedCornerShape(19.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -1094,7 +1083,7 @@ private fun RecalibrationBanner(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("recalibrate_extend_button"),
-                shape = MaterialTheme.shapes.medium,
+                shape = RoundedCornerShape(19.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 border = BorderStroke(1.25.dp, borderColor),
                 colors = ButtonDefaults.outlinedButtonColors(
@@ -1123,165 +1112,6 @@ private fun RecalibrationBanner(
                         style = MaterialTheme.typography.bodySmall,
                         color = textColor.copy(alpha = 0.85f)
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PreviewControlsBar(
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
-    effectiveDateIso: String,
-    simulatedDayOffset: Int,
-    isDark: Boolean,
-    onSimulateNextDay: () -> Unit,
-    onResetSimulatedDate: () -> Unit
-) {
-    val strings = LocalAppStrings.current
-    val amberBg = if (isDark) NightAmberContainer else SoftAmberContainer
-    val amberText = if (isDark) NightAmberText else SoftAmberText
-
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Surface(
-                onClick = onToggleExpand,
-                color = Color.Transparent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("preview_controls_toggle")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = strings.previewControlsTitle,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (simulatedDayOffset > 0) {
-                            Surface(
-                                shape = CircleShape,
-                                color = amberBg
-                            ) {
-                                Text(
-                                    text = "+${simulatedDayOffset}d",
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = amberText
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = if (expanded) "Collapse preview controls" else "Expand preview controls",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CalendarToday,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        val dateLabel = if (simulatedDayOffset > 0) {
-                            "${DateHelper.formatDisplayDate(effectiveDateIso)} (+${simulatedDayOffset}d)"
-                        } else {
-                            DateHelper.formatDisplayDate(effectiveDateIso)
-                        }
-                        Text(
-                            text = dateLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Button(
-                        onClick = onSimulateNextDay,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("simulate_next_day_button"),
-                        shape = MaterialTheme.shapes.small,
-                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = amberBg,
-                            contentColor = amberText
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.FastForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = strings.previewSimulateNextDay,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onResetSimulatedDate,
-                        enabled = simulatedDayOffset > 0,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("reset_simulated_date_button"),
-                        shape = MaterialTheme.shapes.small,
-                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 14.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.RestartAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = strings.previewResetDate,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
                 }
             }
         }
@@ -1357,11 +1187,11 @@ private fun PrayerAssignmentCard(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("prayer_card_${assignment.slot.name.lowercase()}"),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(19.dp),
         color = containerColor,
         border = BorderStroke(
             if (assignment.isCompleted || isNextUpcoming) 1.5.dp else 1.dp,
-            borderColor
+            if (assignment.isCompleted || isNextUpcoming) borderColor else borderColor.copy(alpha = 0.72f)
         )
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1661,7 +1491,7 @@ private fun SingleDailyGoalCard(
 ) {
     val strings = LocalAppStrings.current
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(19.dp),
         color = if (isCompleted) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
         } else {
@@ -1672,7 +1502,7 @@ private fun SingleDailyGoalCard(
             color = if (isCompleted) {
                 MaterialTheme.colorScheme.primary
             } else {
-                MaterialTheme.colorScheme.outline
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)
             }
         )
     ) {
@@ -1806,7 +1636,7 @@ private fun SingleDailyGoalCard(
 private fun KhatmCompletedBanner() {
     val strings = LocalAppStrings.current
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(19.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
     ) {
@@ -1865,7 +1695,7 @@ private fun CoachingAdviceCard(
     }
 
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(25.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
@@ -1907,7 +1737,7 @@ private fun CoachingAdviceCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("open_surah_kahf_button"),
-                    shape = MaterialTheme.shapes.medium,
+                    shape = RoundedCornerShape(19.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Icon(
